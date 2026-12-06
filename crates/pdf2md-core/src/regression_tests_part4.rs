@@ -217,13 +217,12 @@ const BOUNDED_MARKDOWN_CEILING: usize = 1 << 20;
         }
     }
 
-    /// The exact `<!-- pdf2w:page n="N" -->` marker and the heuristic
-    /// `## Page N` heading are two spellings of the same page label. With the
-    /// marker opted in the heading must be suppressed, so a renderer that
-    /// surfaces the marker does not show the page number twice; with the flag
-    /// off the `## Page N` heading heuristic is unchanged.
+    /// The exact `<!-- pdf2w:page n="N" -->` marker is the only page label.
+    /// No synthetic `## Page N` heading is written into the body, with the
+    /// marker opted in (it would show the page number twice) or off (it is not
+    /// document content and outranked the page's own title).
     #[test]
-    fn page_markers_replace_the_heuristic_page_heading() {
+    fn page_markers_are_the_only_page_label() {
         let bytes = unequal_page_marker_pdf();
 
         let on = convert_with_markers(&bytes, true);
@@ -233,7 +232,7 @@ const BOUNDED_MARKDOWN_CEILING: usize = 1 << 20;
         );
         assert!(
             !on.contains("## Page "),
-            "page_markers=true must not also emit the heuristic heading:\n{on}"
+            "page_markers=true must not also emit a page heading:\n{on}"
         );
 
         let off = convert_with_markers(&bytes, false);
@@ -241,11 +240,12 @@ const BOUNDED_MARKDOWN_CEILING: usize = 1 << 20;
             !off.contains("pdf2w:page"),
             "page_markers=false must emit no marker:\n{off}"
         );
-        for page in 1..=3 {
-            assert!(
-                off.contains(&format!("## Page {page}")),
-                "page_markers=false must keep the `## Page {page}` heading:\n{off}"
-            );
+        assert!(
+            !off.contains("## Page "),
+            "page_markers=false must emit no page heading:\n{off}"
+        );
+        for token in ["ZEBRAONE", "ZEBRATWO", "ZEBRATHREE"] {
+            assert!(off.contains(token), "page content must survive:\n{off}");
         }
     }
 

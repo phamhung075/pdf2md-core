@@ -118,10 +118,9 @@
     /// older consumer that ignores them keeps working (the symbol set is
     /// unchanged too).
     ///
-    /// `ffi_panic_is_converted_to_error_json` flips the process-wide
-    /// `FORCE_CONVERT_PANIC` switch, so a concurrent call can observe the caught
-    /// panic's error JSON; retry the cheap conversion until it succeeds rather
-    /// than assert against that unrelated error shape.
+    /// The retry loop predates the thread-local `FORCE_CONVERT_PANIC` switch
+    /// (a concurrent test can no longer observe the forced panic); it is kept
+    /// as a harmless guard.
     #[test]
     fn ffi_json_carries_the_glyph_counters() {
         let bytes = synthetic_noise_image_pdf(64, 64);
@@ -168,9 +167,8 @@
     #[test]
     fn ffi_json_reports_budget_exhausted_for_a_capped_page() {
         let bytes = many_glyph_page_pdf(GLYPH_ABORT_OPS);
-        // `ffi_panic_is_converted_to_error_json` flips the process-wide
-        // `FORCE_CONVERT_PANIC` switch, so retry the cheap case until the
-        // conversion reaches the success path.
+        // Retry guard from before `FORCE_CONVERT_PANIC` became thread-local;
+        // kept as harmless.
         for _ in 0..100 {
             let v: serde_json::Value =
                 serde_json::from_str(&call_json(&bytes, |p, l| pdf2md_convert(p, l))).unwrap();
@@ -417,9 +415,9 @@
     /// here with a `#[cfg(test)]` hook on the shared conversion path.
     #[test]
     fn ffi_panic_is_converted_to_error_json() {
-        FORCE_CONVERT_PANIC.store(true, std::sync::atomic::Ordering::SeqCst);
+        FORCE_CONVERT_PANIC.with(|f| f.set(true));
         let ptr = pdf2md_convert(std::ptr::null(), 0);
-        FORCE_CONVERT_PANIC.store(false, std::sync::atomic::Ordering::SeqCst);
+        FORCE_CONVERT_PANIC.with(|f| f.set(false));
         assert!(
             !ptr.is_null(),
             "a caught panic must still return the error string, not a null pointer"

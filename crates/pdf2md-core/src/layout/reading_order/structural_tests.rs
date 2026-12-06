@@ -16,9 +16,11 @@ use super::structural_tests_common::*;
     }
 
     #[test]
-    fn h1_for_a_bold_line_at_1_4x_body() {
+    fn h2_for_a_bold_line_at_1_4x_body() {
+        // A bold ~1.4x line is a section heading (LaTeX `\section`), the H2
+        // under a 1.6x+ title: bold does not lift it to the title's level.
         let line = one_span_line("Chapter One", BODY * 1.4, true);
-        assert_eq!(detect_heading_level(&line, BODY), Some(1));
+        assert_eq!(detect_heading_level(&line, BODY), Some(2));
     }
 
     #[test]
@@ -89,7 +91,7 @@ use super::structural_tests_common::*;
 
     #[test]
     fn lowercase_continuation_at_h2_size_is_not_a_heading() {
-        // The guard covers the whole sub-H1 band (< 1.4x body), not just H3.
+        // The guard covers every ratio below 1.4x body, not just the H3 band.
         let line = one_span_line("de la Caf au service", BODY * 1.3, true);
         assert_eq!(detect_heading_level(&line, BODY), None);
     }

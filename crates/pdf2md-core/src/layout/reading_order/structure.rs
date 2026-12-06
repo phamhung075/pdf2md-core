@@ -67,6 +67,25 @@ const LONG_SENTENCE_HEADING_MAX_CHARS: usize = 50;
 /// line.
 const BILINGUAL_MAX_PITCH_EM: f64 = 1.6;
 
+/// Heading grades are fixed ratios of the page's body size, never relative to
+/// the other headings on the page, so one heading style renders at one level
+/// on every page of a document (a page without the title must not promote its
+/// sections). The bands follow the standard typographic ladder: a LaTeX
+/// article's title is ~1.73x its body, `\section` ~1.44x bold and
+/// `\subsection` ~1.2x bold, i.e. H1 / H2 / H3.
+///
+/// H1: display size, at any weight. Bold does not lower this bar: a ~1.4x bold
+/// section heading is the H2 under a title, not a second H1.
+const H1_MIN_RATIO: f64 = 1.6;
+/// H2: clearly larger than body, at any weight.
+const H2_MIN_RATIO: f64 = 1.3;
+/// H3: modestly larger than body, and bold (size alone at this ratio is too
+/// weak a cue).
+const H3_MIN_RATIO: f64 = 1.15;
+/// Below this ratio a line opening in lowercase is a continuation, never a
+/// heading (see the lowercase guard in [`detect_heading_level`]).
+const LOWERCASE_GUARD_MAX_RATIO: f64 = 1.4;
+
 /// Character-weighted average font size of a line's visible spans.
 fn weighted_avg_size(sized: &[&Span]) -> f64 {
     let total: f64 = sized.iter().map(|s| s.text.chars().count().max(1) as f64).sum();
@@ -112,9 +131,9 @@ pub(super) fn detect_heading_level(line: &[Span], body_size: f64) -> Option<u8> 
     // is a wrapped/indented continuation of the sentence above it (e.g. an
     // emphasis run like "cliquez sur « Connexion »" inside a list item) and must
     // never be promoted to H2/H3 just because it is bold or slightly larger.
-    // H1 (>= 1.4x body) is left untouched: a genuinely large lowercase title is
-    // rare, and the guard is scoped below that ratio per the classifier's ranges.
-    if avg_fs < 1.4 * body_size {
+    // A line at or above `LOWERCASE_GUARD_MAX_RATIO` is left untouched: a
+    // genuinely large lowercase title is rare.
+    if avg_fs < LOWERCASE_GUARD_MAX_RATIO * body_size {
         if let Some(first) = trimmed.chars().find(|c| c.is_alphabetic()) {
             if first.is_lowercase() {
                 return None;
@@ -129,13 +148,13 @@ pub(super) fn detect_heading_level(line: &[Span], body_size: f64) -> Option<u8> 
         return None;
     }
 
-    if avg_fs >= 1.6 * body_size || (avg_fs >= 1.4 * body_size && is_bold) {
+    if avg_fs >= H1_MIN_RATIO * body_size {
         return Some(1);
     }
-    if avg_fs >= 1.3 * body_size {
+    if avg_fs >= H2_MIN_RATIO * body_size {
         return Some(2);
     }
-    if avg_fs >= 1.15 * body_size && is_bold {
+    if avg_fs >= H3_MIN_RATIO * body_size && is_bold {
         return Some(3);
     }
     None

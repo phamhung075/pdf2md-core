@@ -74,7 +74,7 @@ pub fn convert_pdf_bytes_to_markdown(
         // Prefer our own multilingual decoder (correct WinAnsi/Differences/
         // ToUnicode handling — see text_extract.rs) and only fall back to
         // lopdf's extractor when the page content cannot be parsed at all.
-        let (page_text, marker_hint, decode_failed, page_glyphs) =
+        let (page_text, _marker_hint, decode_failed, page_glyphs) =
             select_page_text(&doc, page_num, page_id, options, has_struct_tree);
         // The glyph-code count was taken by the same pass that decoded this
         // page's content stream (see `glyph_counts`), so it is counted once and
@@ -190,22 +190,14 @@ pub fn convert_pdf_bytes_to_markdown(
             media_items.push(m.clone());
         }
 
+        // No page label is written into the page body. A `## Page N` heading
+        // used to be prepended to any page whose first line looked like a
+        // heading, but it is not document content: it outranked the page's
+        // own title in the heading hierarchy and leaked a synthetic heading
+        // into every consumer. A caller that needs page boundaries opts into
+        // the exact `<!-- pdf2w:page n="N" -->` marker (`page_markers`),
+        // emitted after the furniture passes below.
         let mut chunk = String::new();
-        // A newly-routed page reports the marker decision from the string
-        // walker (`marker_hint`), so routing does not move its page boundary.
-        // The non-routed path shares the one predicate with the walker.
-        let heading_like = marker_hint.unwrap_or_else(|| {
-            crate::text_extract::first_line_looks_like_heading(&text)
-        });
-        // The `## Page N` heading is a heuristic, human-readable page title.
-        // When the caller opted into the exact `<!-- pdf2w:page n="N" -->`
-        // marker, that marker is the page label, so emitting both would show
-        // the page number twice wherever the marker is rendered (e.g. as a
-        // visible page label). Suppress the heading only in that case; with
-        // `page_markers` off the heuristic is byte-identical to before.
-        if options.detect_headings && heading_like && !options.page_markers {
-            chunk.push_str(&format!("\n## Page {}\n\n", page_num));
-        }
 
         let mut processed_text = format_urls_and_footnotes(&text);
 
@@ -291,8 +283,7 @@ pub fn convert_pdf_bytes_to_markdown(
         // build loop: anything inserted before the furniture passes could be
         // normalized to a single cross-page key (the marker differs only by
         // page number) and silently collapsed away on every page but the
-        // first. `p` is the 1-indexed page number, matching the `## Page {}`
-        // heading heuristic.
+        // first. `p` is the 1-indexed page number.
         if options.page_markers {
             full_markdown.push_str(&format!("<!-- pdf2w:page n=\"{p}\" -->\n\n"));
         }

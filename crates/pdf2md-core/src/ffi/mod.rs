@@ -11,10 +11,13 @@ use crate::{convert_pdf_bytes_to_markdown, is_digital_pdf_bytes, ConversionOptio
 
 /// Test-only switch that forces a panic inside `pdf2md_convert_impl`, proving
 /// that `catch_ffi` turns an FFI panic into the entry's error return. Compiled
-/// out of release builds.
+/// out of release builds. Thread-local, so tests running in parallel on other
+/// threads never observe the forced panic.
 #[cfg(test)]
-pub(crate) static FORCE_CONVERT_PANIC: std::sync::atomic::AtomicBool =
-    std::sync::atomic::AtomicBool::new(false);
+thread_local! {
+    pub(crate) static FORCE_CONVERT_PANIC: std::cell::Cell<bool> =
+        const { std::cell::Cell::new(false) };
+}
 
 pub(crate) fn cstring_into_raw(s: String) -> *mut c_char {
     match CString::new(s) {
@@ -189,7 +192,7 @@ fn pdf2md_convert_impl(
     page_markers_override: Option<bool>,
 ) -> *mut c_char {
     #[cfg(test)]
-    if FORCE_CONVERT_PANIC.load(std::sync::atomic::Ordering::Relaxed) {
+    if FORCE_CONVERT_PANIC.with(|f| f.get()) {
         panic!("test-only forced panic");
     }
     let json = if pdf_ptr.is_null() {
