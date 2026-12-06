@@ -269,3 +269,56 @@ fn row_info_of(l: &[Span]) -> RowInfo {
         size: l[0].size.max(0.1),
     }
 }
+
+fn bold_line(line: Vec<Span>) -> Vec<Span> {
+    line.into_iter().map(|s| Span { is_bold: true, ..s }).collect()
+}
+
+/// A bold header label over its regular-weight qualifier line ("Item
+/// subtotal" over "(excl. VAT)"), the common invoice styling, is still one
+/// two-line header cell: the weight change must not split the qualifier off
+/// into the first body row. Two layouts: a 3-column summary with one
+/// qualifier, and a 6-column invoice grid with three qualifiers.
+#[test]
+fn bold_label_over_regular_qualifier_stays_one_header_cell() {
+    let summary: Vec<Vec<Span>> = vec![
+        bold_line(vec![sp_at("VAT rate", 336.0, 700.0, 35.0), sp_at("Item subtotal", 406.0, 700.0, 60.0), sp_at("VAT subtotal", 505.0, 700.0, 55.0)]),
+        vec![sp_at("(excl. VAT)", 421.0, 686.0, 46.0)],
+        vec![sp_at("0%", 358.0, 672.0, 12.0), sp_at("€ 12.98", 435.0, 672.0, 31.0), sp_at("€ 0.00", 534.0, 672.0, 26.0)],
+        vec![sp_at("Total", 289.0, 654.0, 30.0), sp_at("€ 12.98", 435.0, 654.0, 31.0), sp_at("€ 0.00", 534.0, 654.0, 26.0)],
+    ];
+    let hits = find_tables(&summary);
+    let hit = hits.iter().find(|h| h.rows.iter().any(|r| r.iter().any(|c| c.contains("VAT rate")))).expect("summary grid");
+    assert_eq!(hit.rows.len(), 3, "qualifier split off the header: {:?}", hit.rows);
+    assert!(hit.rows[0][1].contains("(excl. VAT)"), "qualifier not in its header cell: {:?}", hit.rows);
+    assert_eq!(hit.rows[1], vec!["0%", "€ 12.98", "€ 0.00"], "qualifier fused into a body row");
+
+    let row = |label: &str, y: f64, v: &str| {
+        vec![sp_at(label, 50.0, y, 60.0), sp_at(v, 345.0, y, 25.0), sp_at(v, 460.0, y, 20.0), sp_at(v, 520.0, y, 20.0)]
+    };
+    let invoice: Vec<Vec<Span>> = vec![
+        bold_line(vec![
+            sp_at("Description", 50.0, 700.0, 55.0),
+            sp_at("Qty", 298.0, 700.0, 18.0),
+            sp_at("Unit price", 330.0, 700.0, 42.0),
+            sp_at("VAT rate", 390.0, 700.0, 35.0),
+            sp_at("Unit price", 445.0, 700.0, 42.0),
+            sp_at("Item subtotal", 500.0, 700.0, 55.0),
+        ]),
+        vec![sp_at("(excl. VAT)", 330.0, 686.0, 42.0), sp_at("(incl. VAT)", 445.0, 686.0, 42.0), sp_at("(incl. VAT)", 500.0, 686.0, 50.0)],
+        vec![
+            sp_at("Widget alpha", 50.0, 672.0, 60.0),
+            sp_at("1", 305.0, 672.0, 6.0),
+            sp_at("8.99", 345.0, 672.0, 25.0),
+            sp_at("0%", 400.0, 672.0, 12.0),
+            sp_at("8.99", 460.0, 672.0, 20.0),
+            sp_at("8.99", 520.0, 672.0, 20.0),
+        ],
+        row("Shipping", 654.0, "3.99"),
+        row("Gift Wrap", 636.0, "0.00"),
+    ];
+    let hits = find_tables(&invoice);
+    let hit = hits.iter().find(|h| h.rows.iter().any(|r| r.iter().any(|c| c.contains("Description")))).expect("invoice grid");
+    assert!(hit.rows[0][2].contains("(excl. VAT)"), "qualifier line split off the header: {:?}", hit.rows);
+    assert!(hit.rows[1].iter().all(|c| !c.contains("VAT)")), "qualifier fused into a body row: {:?}", hit.rows);
+}

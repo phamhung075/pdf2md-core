@@ -55,7 +55,7 @@ const HEADER_BACKTRACK_PITCH_MULT: f64 = 3.8;
 
 /// The cell boundaries of `words`: each cell is a maximal run of words whose
 /// consecutive gaps stay below `min_gutter`. Returns `(start, end, text)`.
-pub(super) fn row_cells(words: &[WordTok], min_gutter: f64) -> Vec<(f64, f64, String)> {
+pub(in crate::layout::tables) fn row_cells(words: &[WordTok], min_gutter: f64) -> Vec<(f64, f64, String)> {
     let mut cells: Vec<(f64, f64, String)> = Vec::new();
     for (i, w) in words.iter().enumerate() {
         let new_cell = i == 0 || w.x0 - words[i - 1].x1 >= min_gutter;

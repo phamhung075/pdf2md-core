@@ -26,12 +26,17 @@
 //! full-page extent cannot annex rows below the table.
 
 mod detect;
+mod gutter;
 mod model;
 mod rows;
+mod stack;
 mod strip;
-use model::{build_frame_table, frame_is_cell_grid, hit_folds_values_only, is_grid_frame};
+use model::{
+    build_frame_table, row_rules_of, frame_encloses_single_cells, frame_is_cell_grid, hit_folds_values_only, is_grid_frame,
+};
 use detect::find_frames;
 use rows::build_row;
+use stack::split_stacked_hits;
 use strip::{classify_excluded_strip, StripKind};
 
 use super::rulers::{line_words, TableHit};
@@ -92,12 +97,17 @@ fn t(msg: impl FnOnce() -> String) {
     }
 }
 
-/// A candidate frame: its ascending column boundaries and the y-band the
-/// interior rules agree on.
+/// A candidate frame: its ascending column boundaries, the y-band the
+/// interior rules agree on, the columns that are the empty gutter between two
+/// side-by-side boxes (see [`gutter`]), and each boundary rule's own y-extent
+/// (so each box keeps its own band when two boxes differ in height).
+#[derive(Clone)]
 struct Frame {
     boundaries: Vec<f64>,
     lo: f64,
     hi: f64,
+    gutters: Vec<usize>,
+    rule_spans: Vec<(f64, f64)>,
 }
 
 impl Frame {
@@ -262,6 +272,20 @@ pub fn apply_ruled_frame_model(
     vertical_rules: &[(f64, f64, f64)],
     cell_rects: &[(f64, f64, f64, f64)],
 ) -> Vec<TableHit> {
+    apply_ruled_frame_model_with_rules(lines, hits, vertical_rules, &[], cell_rects)
+}
+
+/// [`apply_ruled_frame_model`] with the page's horizontal rules
+/// (`(y, x0, x1)`) as well. They let a frame whose rules chain across two
+/// side-by-side boxes be recognised and rebuilt as two tables (one per box)
+/// instead of one grid interleaving both.
+pub fn apply_ruled_frame_model_with_rules(
+    lines: &[Vec<Span>],
+    hits: Vec<TableHit>,
+    vertical_rules: &[(f64, f64, f64)],
+    horizontal_rules: &[(f64, f64, f64)],
+    cell_rects: &[(f64, f64, f64, f64)],
+) -> Vec<TableHit> {
     // A grid whose producer draws every cell as its own bordered rectangle
     // states its columns through those stacked edges. They are folded into the
     // rule set here; a lone box contributes two short edges that cannot seed or
@@ -271,10 +295,13 @@ pub fn apply_ruled_frame_model(
         rules.push((x0, y0, y1));
         rules.push((x1, y0, y1));
     }
-    let frames = find_frames(lines, &rules);
+    let frames = find_frames(lines, &rules, horizontal_rules);
     if frames.is_empty() {
         return hits;
     }
+    // A hit the word-gap scan ran from one ruled box into a separate box
+    // stacked below it is cut back into one hit per box first.
+    let hits = split_stacked_hits(lines, hits, &frames, &rules);
     let side_by_side = side_by_side_flags(&frames);
     t(|| {
         format!(
@@ -295,7 +322,10 @@ pub fn apply_ruled_frame_model(
     let mut out: Vec<TableHit> = hits.clone();
     let mut added: Vec<TableHit> = Vec::new();
     for (fi, frame) in frames.iter().enumerate() {
-        if frame.ncols() > MAX_FRAME_COLS {
+        // A frame made of side-by-side boxes is judged by the columns that
+        // carry content; its gutters are the white space between the boxes.
+        let ncols = frame.content_ncols();
+        if ncols > MAX_FRAME_COLS {
             continue;
         }
         let covered: Vec<&TableHit> = hits.iter().filter(|h| frame_covers_hit(lines, frame, h)).collect();
@@ -319,9 +349,16 @@ pub fn apply_ruled_frame_model(
             // A frame with fewer columns than the widest hit it covers may only
             // shrink when the excluded strip is a genuine prose column; an
             // excluded value/label strip would merge real cells.
+            // A frame that encloses the whole hit with one cell per column
+            // excludes and merges nothing: fewer columns there means the
+            // generic pass split a drawn column, and the rules win.
             let widest = covered.iter().map(|h| hit_ncols(h)).max().unwrap_or(0);
-            if frame.ncols() < widest && classify_excluded_strip(lines, frame) != StripKind::Prose {
-                t(|| format!("skip: frame {}cols fewer than hit {widest}", frame.ncols()));
+            let encloses = |h: &TableHit| frame_encloses_single_cells(lines, frame, h);
+            if ncols < widest
+                && classify_excluded_strip(lines, frame) != StripKind::Prose
+                && !covered.iter().all(|h| encloses(h))
+            {
+                t(|| format!("skip: frame {ncols}cols fewer than hit {widest}"));
                 continue;
             }
             // A frame with *more* columns than every hit it covers re-states the
@@ -332,11 +369,11 @@ pub fn apply_ruled_frame_model(
             // fragments must keep the generic/ledger row structure, or every
             // continuation line becomes its own row (F0402) and repeated headers
             // are annexed into the body (F0058).
-            if frame.ncols() > widest
+            if ncols > widest
                 && !frame_is_cell_grid(frame, cell_rects)
                 && !side_by_side[fi]
             {
-                t(|| format!("skip: frame {}cols wider than hit {widest} (not a cell grid)", frame.ncols()));
+                t(|| format!("skip: frame {ncols}cols wider than hit {widest} (not a cell grid)"));
                 continue;
             }
             // A table the generic pass already folded (wrapped description
@@ -347,25 +384,41 @@ pub fn apply_ruled_frame_model(
             // folded values of different drawn columns into one cell, and the
             // drawn rules must override it. A prose fold always keeps the guard.
             let folds = covered.iter().any(|h| {
-                let value_override = frame_is_cell_grid(frame, cell_rects)
-                    && frame.ncols() > hit_ncols(h)
-                    && hit_folds_values_only(h);
+                let drawn_columns_win = (frame_is_cell_grid(frame, cell_rects) && ncols > hit_ncols(h))
+                    || encloses(h);
+                let value_override = drawn_columns_win && hit_folds_values_only(h);
                 !value_override && hit_folds_lines(lines, frame, h)
             });
-            if folds {
+            // A hit spanning two side-by-side boxes interleaves both tables, so
+            // its folds (one box's extra row joined onto the other's last row)
+            // are artifacts, not wrapped cells worth keeping.
+            if folds && frame.gutters.is_empty() {
                 t(|| "skip: hit folds lines".to_string());
                 continue;
             }
         }
-        let Some(hit) = build_frame_table(lines, frame) else {
+        // One table per box: a frame of side-by-side boxes becomes one table
+        // each, and only when every box holds one. The fold guard above is
+        // skipped for such a frame, so each box instead keeps a wrapped cell
+        // together by its own drawn row rules.
+        let row_rules = |side: &Frame| {
+            if frame.gutters.is_empty() { Vec::new() } else { row_rules_of(side, horizontal_rules) }
+        };
+        let Some(built) =
+            frame.sides().iter().map(|side| build_frame_table(lines, side, &row_rules(side))).collect::<Option<Vec<_>>>()
+        else {
             t(|| "skip: build_frame_table returned None".to_string());
             continue;
         };
+        let (start, end) = (
+            built.iter().map(|h| h.start).min().unwrap_or(0),
+            built.iter().map(|h| h.end).max().unwrap_or(0),
+        );
         // A single re-cut must not start below the hit it replaces (its header
         // would fall outside the new range) or end above it.
         if covered.len() == 1 {
             let h = covered[0];
-            if hit.start > h.start || hit.end < h.end {
+            if start > h.start || end < h.end {
                 t(|| "skip: re-cut would drop the hit's leading/trailing rows".to_string());
                 continue;
             }
@@ -375,10 +428,10 @@ pub fn apply_ruled_frame_model(
         // rebuilt (and `group_tables` would then drop one arbitrarily).
         out.retain(|h| {
             let x_overlap = h.bbox.x0 < fx1 - EDGE_EPS_PT && h.bbox.x1 > fx0 + EDGE_EPS_PT;
-            let line_overlap = h.start <= hit.end && h.end >= hit.start;
+            let line_overlap = h.start <= end && h.end >= start;
             !(x_overlap && line_overlap)
         });
-        added.push(hit);
+        added.extend(built);
     }
     out.extend(added);
     out.sort_by(|a, b| a.start.cmp(&b.start));

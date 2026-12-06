@@ -16,6 +16,7 @@ mod grid_scan;
 use grid_scan::*;
 mod header_spine;
 use header_spine::*;
+pub(super) use header_spine::row_cells;
 mod header_spine_legacy;
 #[cfg(test)]
 mod header_spine_tests;

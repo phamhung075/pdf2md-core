@@ -308,7 +308,13 @@ pub fn extract_page_glyphs(
     // the grid, carries rows across an empty ruled gap to the frame bottom, and
     // joins a multi-line header cell instead of emitting it as headings.
     let hits = if detect_tables {
-        crate::layout::tables::apply_ruled_frame_model(&lines, hits, &vertical_segs, &cell_rects)
+        crate::layout::tables::apply_ruled_frame_model_with_rules(
+            &lines,
+            hits,
+            &vertical_segs,
+            &underline_segs,
+            &cell_rects,
+        )
     } else {
         hits
     };
@@ -329,6 +335,14 @@ pub fn extract_page_glyphs(
     // passes above did not already claim.
     let hits = if detect_tables {
         crate::layout::tables::append_key_value_boxes(&lines, hits)
+    } else {
+        hits
+    };
+    // A header row whose labels share no ruler with right-aligned value columns
+    // (or sit centred over a column group) was left above the table; attach it
+    // back as the table's header rows.
+    let hits = if detect_tables {
+        crate::layout::tables::attach_header_rows(&lines, hits)
     } else {
         hits
     };

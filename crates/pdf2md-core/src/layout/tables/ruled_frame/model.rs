@@ -6,16 +6,74 @@
 //! the drawn geometry. See [`super`] for the frame model and its policy.
 
 use super::rows::{build_row, cell_is_value, is_header_like, populated};
+use super::strip::{classify_excluded_strip, StripKind};
+use super::super::ledger::column_of;
 use super::super::rulers::{line_words, TableHit};
 use super::{
     line_size, t, Frame, EDGE_EPS_PT, HEADER_GAP_SIZE_MULT, MAX_HEADER_LINES, MIN_BODY_ROWS, MIN_FRAME_ROWS,
     MIN_GRID_COLS, MIN_GRID_ROWS, MIN_GRID_TABULAR_ROWS, MIN_TABULAR_ROWS,
 };
 use crate::layout::glyph_stream::Span;
+use crate::layout::tables::header_rows::{fold_header_lines, natural_line_pitch};
 use crate::models::{BoundingBox, CELL_LINE_BREAK, CELL_LINE_BREAK_PENDING};
 
+/// A box draws its rows when at least this fraction of consecutive body-line
+/// pairs is separated by a horizontal rule spanning it.
+const MIN_RULED_ROW_FRACTION: f64 = 0.5;
+/// Slack (pt) when deciding that a horizontal rule spans a box's x-range.
+const ROW_RULE_X_TOL_PT: f64 = 2.0;
+
+/// Baselines `(upper, lower)` are separated by one of `row_rules` (y values).
+fn rule_between(row_rules: &[f64], upper: f64, lower: f64) -> bool {
+    row_rules.iter().any(|&y| y < upper && y > lower)
+}
+
+/// Heights of the horizontal rules (`(y, x0, x1)`) that run across the whole
+/// of `frame`'s x-range: its drawn row separators.
+pub(super) fn row_rules_of(frame: &Frame, horizontal_rules: &[(f64, f64, f64)]) -> Vec<f64> {
+    let (left, right) = (frame.boundaries[0], frame.boundaries[frame.ncols()]);
+    horizontal_rules
+        .iter()
+        .filter(|&&(_, x0, x1)| x0.min(x1) <= left + ROW_RULE_X_TOL_PT && x0.max(x1) >= right - ROW_RULE_X_TOL_PT)
+        .map(|&(y, _, _)| y)
+        .collect()
+}
+
+/// Body rows of a box that draws its rows: consecutive body lines with no row
+/// rule between them are one row (a cell wrapped onto a second line), joined
+/// per column with an in-cell break. A box that does not rule most of its
+/// rows (or `row_rules` empty) keeps one row per line.
+fn body_rows(lines: &[Vec<Span>], body: &[(usize, Vec<String>)], row_rules: &[f64]) -> Vec<Vec<String>> {
+    let baseline = |i: usize| lines[i][0].y;
+    let pairs = body.len().saturating_sub(1);
+    let ruled = body.windows(2).filter(|w| rule_between(row_rules, baseline(w[0].0), baseline(w[1].0))).count();
+    if pairs == 0 || (ruled as f64) < MIN_RULED_ROW_FRACTION * pairs as f64 {
+        return body.iter().map(|(_, r)| r.clone()).collect();
+    }
+    let mut rows: Vec<Vec<String>> = Vec::new();
+    let mut prev: Option<usize> = None;
+    for (i, row) in body {
+        let joined = prev.is_some_and(|p| !rule_between(row_rules, baseline(p), baseline(*i)));
+        match rows.last_mut() {
+            Some(last) if joined => {
+                for (c, cell) in row.iter().enumerate().filter(|(_, c)| !c.trim().is_empty()) {
+                    if !last[c].is_empty() {
+                        last[c].push(CELL_LINE_BREAK_PENDING);
+                    }
+                    last[c].push_str(cell);
+                }
+            }
+            _ => rows.push(row.clone()),
+        }
+        prev = Some(*i);
+    }
+    rows
+}
+
 /// Build one table from a frame, or `None` when the frame carries no table.
-pub(super) fn build_frame_table(lines: &[Vec<Span>], frame: &Frame) -> Option<TableHit> {
+/// `row_rules` are the heights of the box's drawn row separators (see
+/// [`row_rules_of`]); empty means one row per visual line.
+pub(super) fn build_frame_table(lines: &[Vec<Span>], frame: &Frame, row_rules: &[f64]) -> Option<TableHit> {
     let ncols = frame.ncols();
     let boundaries = &frame.boundaries;
 
@@ -46,6 +104,8 @@ pub(super) fn build_frame_table(lines: &[Vec<Span>], frame: &Frame) -> Option<Ta
     // multi-line header cell is not emitted as headings or as data.
     let mut header: Vec<(usize, Vec<String>)> = Vec::new();
     let mut body_start = 0;
+    let pitch_lines: Vec<(f64, f64)> = data.iter().map(|(i, _)| (lines[*i][0].y, line_size(&lines[*i]))).collect();
+    let natural_pitch = natural_line_pitch(&pitch_lines).unwrap_or(f64::INFINITY);
     while body_start < data.len() && header.len() < MAX_HEADER_LINES {
         if !is_header_like(&data[body_start].1) {
             break;
@@ -97,24 +157,10 @@ pub(super) fn build_frame_table(lines: &[Vec<Span>], frame: &Frame) -> Option<Ta
     }
 
     let mut rows: Vec<Vec<String>> = Vec::new();
-    if header.is_empty() {
-        rows.extend(body.iter().map(|(_, r)| r.clone()));
-    } else {
-        let mut joined = vec![String::new(); ncols];
-        for (_, row) in &header {
-            for (c, cell) in row.iter().enumerate() {
-                if cell.trim().is_empty() {
-                    continue;
-                }
-                if !joined[c].is_empty() {
-                    joined[c].push(CELL_LINE_BREAK_PENDING);
-                }
-                joined[c].push_str(cell);
-            }
-        }
-        rows.push(joined);
-        rows.extend(body.iter().map(|(_, r)| r.clone()));
+    if !header.is_empty() {
+        rows.extend(fold_header_lines(lines, &header, natural_pitch));
     }
+    rows.extend(body_rows(lines, body, row_rules));
 
     // Drop leading columns that are empty in every row (no value and no header):
     // they carry nothing and shift nothing. An interior or trailing empty column
@@ -250,3 +296,41 @@ pub(super) fn is_grid_frame(lines: &[Vec<Span>], frame: &Frame) -> bool {
     rows >= MIN_GRID_ROWS && tabular >= MIN_GRID_TABULAR_ROWS
 }
 
+
+/// Two words in one frame column further apart than this many em are two
+/// cells, i.e. the frame lacks a rule between real columns.
+const CELL_GUTTER_EM: f64 = 1.0;
+
+/// Does `frame` enclose all of `hit` — nothing excluded past its outer rules —
+/// with every frame column holding at most one cell on every in-band line?
+///
+/// Then the drawn rules may re-columnize the hit even when they state fewer
+/// columns than the hit, or cross a values-only fold: no two cells share a
+/// frame column, so the surplus columns are the generic pass splitting one
+/// drawn column (right-aligned values of varying width drift between word-gap
+/// rulers), never a rule the producer left out between real columns.
+pub(super) fn frame_encloses_single_cells(lines: &[Vec<Span>], frame: &Frame, hit: &TableHit) -> bool {
+    let (left, right) = (frame.boundaries[0], frame.boundaries[frame.ncols()]);
+    if left > hit.bbox.x0 + EDGE_EPS_PT || right < hit.bbox.x1 - EDGE_EPS_PT {
+        return false;
+    }
+    if classify_excluded_strip(lines, frame) != StripKind::Empty {
+        return false;
+    }
+    let interior = &frame.boundaries[1..frame.ncols()];
+    lines
+        .iter()
+        .filter(|line| line.first().is_some_and(|s| (frame.lo..=frame.hi).contains(&s.y)))
+        .all(|line| {
+            let max_gap = CELL_GUTTER_EM * line_size(line);
+            let mut last_end: Vec<Option<f64>> = vec![None; frame.ncols()];
+            let mut words = line_words(line);
+            words.sort_by(|a, b| a.x0.partial_cmp(&b.x0).unwrap_or(std::cmp::Ordering::Equal));
+            words.iter().all(|w| {
+                let col = column_of(0.5 * (w.x0 + w.x1), interior).min(frame.ncols() - 1);
+                let single = last_end[col].is_none_or(|end| w.x0 - end <= max_gap);
+                last_end[col] = Some(w.x1);
+                single
+            })
+        })
+}

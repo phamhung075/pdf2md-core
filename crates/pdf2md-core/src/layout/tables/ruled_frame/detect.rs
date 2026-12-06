@@ -6,6 +6,7 @@
 //! frames whose interior rules agree on one row band. See [`super`] for the
 //! table model built from a detected frame.
 
+use super::gutter::gutter_columns;
 use super::{t, Frame, EDGE_EPS_PT};
 use crate::layout::glyph_stream::Span;
 use crate::layout::tables::rulers::line_words;
@@ -40,7 +41,7 @@ fn vertical_gap(a0: f64, a1: f64, b0: f64, b1: f64) -> f64 {
 /// Merge collinear vertical rules (same x within [`RULE_X_MERGE_TOL_PT`], y
 /// extents no more than [`RULE_Y_MERGE_MAX_GAP_PT`] apart) into one separator
 /// whose y-extent is their union. Returns `(x, ylo, yhi)` sorted by x.
-fn merge_verticals(rules: &[(f64, f64, f64)]) -> Vec<(f64, f64, f64)> {
+pub(super) fn merge_verticals(rules: &[(f64, f64, f64)]) -> Vec<(f64, f64, f64)> {
     let mut sorted: Vec<(f64, f64, f64)> = rules
         .iter()
         .filter(|&&(x, y0, y1)| x.is_finite() && y0.is_finite() && y1.is_finite())
@@ -85,7 +86,7 @@ fn merge_verticals(rules: &[(f64, f64, f64)]) -> Vec<(f64, f64, f64)> {
 
 /// Does any in-band line carry a word whose centre lies strictly between
 /// `x0` and `x1`?
-fn band_has_content(lines: &[Vec<Span>], x0: f64, x1: f64, lo: f64, hi: f64) -> bool {
+pub(super) fn band_has_content(lines: &[Vec<Span>], x0: f64, x1: f64, lo: f64, hi: f64) -> bool {
     if x1 - x0 <= EDGE_EPS_PT {
         return false;
     }
@@ -127,7 +128,13 @@ fn group_by_x(merged: &[(f64, f64, f64)]) -> Vec<XGroup> {
 }
 
 /// Derive every candidate frame on the page from the drawn vertical rules.
-pub(super) fn find_frames(lines: &[Vec<Span>], rules: &[(f64, f64, f64)]) -> Vec<Frame> {
+/// `horizontal_rules` (`(y, x0, x1)`) only serve to recognise the empty gutter
+/// between two side-by-side boxes (see [`super::gutter`]).
+pub(super) fn find_frames(
+    lines: &[Vec<Span>],
+    rules: &[(f64, f64, f64)],
+    horizontal_rules: &[(f64, f64, f64)],
+) -> Vec<Frame> {
     let merged = merge_verticals(rules);
     t(|| {
         format!(
@@ -225,14 +232,17 @@ pub(super) fn find_frames(lines: &[Vec<Span>], rules: &[(f64, f64, f64)]) -> Vec
             })
             .max_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal))
             .copied();
-        let adopt_left = left_edge
-            .filter(|r| band_has_content(lines, r.0, first_x, lo, hi))
-            .map(|r| r.0);
+        let adopt_left = left_edge.filter(|r| band_has_content(lines, r.0, first_x, lo, hi));
         let mut boundaries: Vec<f64> = members.iter().map(|r| r.0).collect();
-        if let Some(x) = adopt_left {
-            boundaries.insert(0, x);
+        let mut rule_spans: Vec<(f64, f64)> = members.iter().map(|r| (r.1, r.2)).collect();
+        if let Some(r) = adopt_left {
+            boundaries.insert(0, r.0);
+            rule_spans.insert(0, (r.1, r.2));
         }
-        candidates.push(Frame { boundaries, lo, hi });
+        let gutters = gutter_columns(lines, &boundaries, lo, hi, horizontal_rules);
+        let mut frame = Frame { boundaries, lo, hi, gutters, rule_spans };
+        frame.widen_to_sides();
+        candidates.push(frame);
     }
     t(|| {
         format!(
@@ -240,11 +250,12 @@ pub(super) fn find_frames(lines: &[Vec<Span>], rules: &[(f64, f64, f64)]) -> Vec
             candidates
                 .iter()
                 .map(|c| format!(
-                    "{}cols[{:.0},{:.0}]{:?}",
+                    "{}cols[{:.0},{:.0}]{:?} gutters={:?}",
                     c.ncols(),
                     c.lo,
                     c.hi,
-                    c.boundaries.iter().map(|b| b.round()).collect::<Vec<_>>()
+                    c.boundaries.iter().map(|b| b.round()).collect::<Vec<_>>(),
+                    c.gutters
                 ))
                 .collect::<Vec<_>>()
                 .join(" ")

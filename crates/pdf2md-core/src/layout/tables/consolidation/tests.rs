@@ -5,6 +5,7 @@
 //! Table cell bucketing, multi-line row consolidation, and complementary column merging.
 
     use super::*;
+    use crate::layout::glyph_stream::Span;
 
     fn sp(text: &str, y: f64) -> Span {
         Span {
