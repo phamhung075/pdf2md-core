@@ -1,0 +1,176 @@
+// Copyright (c) 2026 Dai Hung PHAM. All rights reserved.
+// SPDX-License-Identifier: BSL-1.1
+// Licensed under the Business Source License 1.1 (BSL-1.1).
+
+//! Footnote markers on table cells.
+//!
+//! A footnote marker is a smaller digit (or `*`, `†`, ...) raised above the
+//! label it annotates. The cell builders read a visual line's words by their
+//! horizontal gaps only, so the marker abuts its label and is glued onto it
+//! (`Leveraged loans1`), changing the label's text. Prose already renders such
+//! a marker as inline LaTeX (`word$^{1}$`, see [`crate::layout::latex_math`]);
+//! this pass gives table cells the same rendering, from the same geometry: a
+//! marker is recognised on the visual line and its glued token in the cell is
+//! rewritten.
+
+use super::rulers::TableHit;
+use crate::layout::glyph_stream::Span;
+use crate::layout::latex_math::LatexExpr;
+use crate::models::CELL_LINE_BREAK_PENDING;
+
+/// A marker holds at most this many characters.
+const MAX_MARK_CHARS: usize = 3;
+/// A marker is set at most this fraction of its label's font size.
+const MAX_MARK_SIZE_RATIO: f64 = 0.85;
+/// A marker's baseline sits between these multiples of the label's font size
+/// above the label's baseline.
+const MIN_RISE_EM: f64 = 0.12;
+const MAX_RISE_EM: f64 = 0.8;
+/// A marker and the glyph run before it are at most this far apart (em of the
+/// label's font): the marker abuts the word it annotates.
+const MAX_ABUT_GAP_EM: f64 = 0.3;
+/// Non-digit footnote symbols.
+const MARK_SYMBOLS: [char; 6] = ['*', '†', '‡', '§', '¶', '#'];
+
+fn is_mark_text(t: &str) -> bool {
+    let n = t.chars().count();
+    (1..=MAX_MARK_CHARS).contains(&n) && t.chars().all(|c| c.is_ascii_digit() || MARK_SYMBOLS.contains(&c))
+}
+
+/// Gap between the end of `prev` and the start of `next`.
+fn gap(prev: &Span, next: &Span) -> f64 {
+    next.x - (prev.x + prev.advance)
+}
+
+/// The word a marker at `line[i]` annotates: the abutting run of non-blank
+/// text before it, back to the previous word space. `None` when the run
+/// before it is not a label (it ends in a digit: an exponent, not a note).
+fn base_word(line: &[Span], i: usize, label_size: f64) -> Option<String> {
+    let mut word = String::new();
+    let mut j = i;
+    while j > 0 {
+        let prev = &line[j - 1];
+        if gap(prev, &line[j]) > MAX_ABUT_GAP_EM * label_size {
+            break;
+        }
+        let text = prev.text.as_str();
+        if j == i && text.ends_with(char::is_whitespace) {
+            return None;
+        }
+        let tail = text.rsplit(char::is_whitespace).next().unwrap_or("");
+        word.insert_str(0, tail);
+        if tail.len() < text.len() {
+            break;
+        }
+        j -= 1;
+    }
+    let last = word.chars().last()?;
+    (last.is_alphabetic() || last == ')').then_some(word)
+}
+
+/// `(glued, rendered)` for every footnote marker on `line`: the token the cell
+/// builder produced (`loans1`) and its rendering (`loans$^{1}$`).
+fn line_marks(line: &[Span]) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    for (i, s) in line.iter().enumerate().skip(1) {
+        let mark = s.text.trim();
+        let label = &line[i - 1];
+        let label_size = label.size.max(0.1);
+        let rise = s.y - label.y;
+        let raised = (MIN_RISE_EM * label_size..=MAX_RISE_EM * label_size).contains(&rise);
+        if !is_mark_text(mark) || s.size > MAX_MARK_SIZE_RATIO * label_size || !raised {
+            continue;
+        }
+        let Some(word) = base_word(line, i, label_size) else { continue };
+        let script = LatexExpr::superscript(LatexExpr::text(""), LatexExpr::text(mark)).render_inline();
+        out.push((format!("{word}{mark}"), format!("{word}{script}")));
+    }
+    out
+}
+
+/// Is byte `at` of `cell` a token boundary (start/end, a space or an in-cell
+/// break)?
+fn boundary_before(cell: &str, at: usize) -> bool {
+    cell[..at].chars().last().is_none_or(|c| c.is_whitespace() || c == CELL_LINE_BREAK_PENDING || c == '>')
+}
+
+fn boundary_after(cell: &str, at: usize) -> bool {
+    cell[at..].chars().next().is_none_or(|c| c.is_whitespace() || c == CELL_LINE_BREAK_PENDING || c == '<')
+}
+
+/// Rewrite the first whole-token occurrence of `glued` in any cell.
+fn rewrite(rows: &mut [Vec<String>], glued: &str, rendered: &str) {
+    for cell in rows.iter_mut().flatten() {
+        let found = cell
+            .match_indices(glued)
+            .map(|(at, _)| at)
+            .find(|&at| boundary_before(cell, at) && boundary_after(cell, at + glued.len()));
+        if let Some(at) = found {
+            cell.replace_range(at..at + glued.len(), rendered);
+            return;
+        }
+    }
+}
+
+/// Render the footnote markers on every table's cells as `word$^{n}$`.
+pub fn mark_cell_footnotes(lines: &[Vec<Span>], mut hits: Vec<TableHit>) -> Vec<TableHit> {
+    for hit in &mut hits {
+        let end = hit.end.min(lines.len().saturating_sub(1));
+        for line in lines.iter().take(end + 1).skip(hit.start) {
+            for (glued, rendered) in line_marks(line) {
+                rewrite(&mut hit.rows, &glued, &rendered);
+            }
+        }
+    }
+    hits
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sp(text: &str, x: f64, y: f64, size: f64) -> Span {
+        let advance = 0.5 * size * text.chars().count() as f64;
+        Span {
+            text: text.to_string(),
+            x,
+            y,
+            size,
+            advance,
+            word_advance: advance,
+            is_bold: false,
+            is_italic: false,
+            is_underline: false,
+            is_vertical: false,
+        }
+    }
+
+    fn hit(rows: Vec<Vec<&str>>) -> TableHit {
+        TableHit {
+            start: 0,
+            end: 0,
+            rows: rows.into_iter().map(|r| r.into_iter().map(String::from).collect()).collect(),
+            bbox: crate::models::BoundingBox::new(0.0, 0.0, 1.0, 1.0),
+        }
+    }
+
+    #[test]
+    fn raised_small_digit_after_a_label_is_a_footnote() {
+        let line = vec![sp("Placeholder loan", 100.0, 500.0, 8.0), sp("s", 164.0, 500.0, 8.0), sp("1", 168.0, 503.2, 6.0), sp("1,392", 300.0, 500.0, 8.0)];
+        let out = mark_cell_footnotes(&[line], vec![hit(vec![vec!["Placeholder loans1", "1,392"]])]);
+        assert_eq!(out[0].rows[0], vec!["Placeholder loans$^{1}$", "1,392"]);
+    }
+
+    #[test]
+    fn baseline_digit_or_value_is_not_a_footnote() {
+        for line in [
+            vec![sp("Class", 100.0, 500.0, 8.0), sp("1", 120.0, 500.0, 8.0)],
+            vec![sp("10", 100.0, 500.0, 8.0), sp("2", 108.0, 503.2, 6.0)],
+            vec![sp("Class", 100.0, 500.0, 8.0), sp("1", 140.0, 503.2, 6.0)],
+        ] {
+            let glued: String = line.iter().map(|s| s.text.as_str()).collect();
+            let out = mark_cell_footnotes(&[line], vec![hit(vec![vec![glued.as_str(), "5"]])]);
+            assert_eq!(out[0].rows[0][0], glued, "rewrote a non-marker");
+        }
+    }
+}

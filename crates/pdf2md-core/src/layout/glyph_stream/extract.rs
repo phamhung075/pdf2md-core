@@ -373,6 +373,22 @@ pub fn extract_page_glyphs(
     } else {
         hits
     };
+    // A grid whose rows are separated by thin full-width rules states its
+    // rows exactly; a region the passes above left fragmented (a wrapped,
+    // vertically centred header band split off, a spacer or sub-header band
+    // splitting the body) is rebuilt from its rule bands.
+    let hits = if detect_tables {
+        crate::layout::tables::apply_rule_band_model(&lines, hits, &underline_segs)
+    } else {
+        hits
+    };
+    // Footnote markers glued onto cell labels render as in prose (`word$^{1}$`)
+    // when inline math is on.
+    let hits = if detect_tables && detect_math {
+        crate::layout::tables::mark_cell_footnotes(&lines, hits)
+    } else {
+        hits
+    };
     // Underline: match collected thin horizontal rules to spans, skipping any
     // visual line already claimed by a recovered table (whose row borders are
     // the same sort of thin rule).
