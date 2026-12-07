@@ -45,6 +45,8 @@ mod postprocess;
 pub(crate) use postprocess::*;
 mod walk_content;
 use walk_content::*;
+mod ctm_join;
+use ctm_join::*;
 mod actual_text;
 pub(crate) use actual_text::*;
 mod case_collision;

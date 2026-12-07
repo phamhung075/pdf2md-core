@@ -206,8 +206,15 @@ pub(super) fn extract_page(
             || (form_geometry && !legacy_geometry)
             || ((sig.has_tj_plain || sig.has_quote) && form_plain_td)
     };
+    // Lines drawn as several `q … cm BT … ET Q` fragments on one baseline fire
+    // none of the signals above, so their table cells stayed walker lines and
+    // chart labels fused. Their geometry output is kept even without a table,
+    // unless it reorders column stacks the walker (which rejoins fragments,
+    // see `ctm_join`) reads in stream order, such as staff directories.
+    let cm_fragmented = sig.cm_fragmented();
+    let has_show = has_tj || has_tj_plain || sig.has_tj_plain;
     let route_to_layout = if detect_tables {
-        routes_with_tj_arm(true)
+        routes_with_tj_arm(true) || (has_show && cm_fragmented)
     } else {
         has_tj && !has_tj_plain && has_td
     };
@@ -217,6 +224,7 @@ pub(super) fn extract_page(
     // that the string walker reaches, so those newly-routed pages are checked
     // against the walker before their output is trusted.
     let new_geometry = route_to_layout && !legacy_geometry && detect_tables;
+    let cm_routed = new_geometry && cm_fragmented;
     if route_to_layout {
         if new_geometry {
             let mut walker = String::new();
@@ -243,10 +251,17 @@ pub(super) fn extract_page(
                 detect_math,
             ) {
                 Ok(mut pt) => {
-                    // No table recovered, or a decoded digit run is missing:
-                    // the walker is the lossless output, so keep it (tables
-                    // are not worth unique content).
-                    if pt.tables == 0 || loses_digit_content(&walker, &pt.text) {
+                    // No table recovered, or a digit is missing: keep the
+                    // lossless walker. A CTM-fragmented page's walker fuses
+                    // fragments the geometry reads in another order (chart
+                    // ticks), so its loss is judged by digit counts.
+                    let lost_digits = if cm_fragmented {
+                        loses_digit_glyphs(&walker, &pt.text)
+                    } else {
+                        loses_digit_content(&walker, &pt.text)
+                    };
+                    let reordered = cm_routed && reorders_line_pairs(&walker, &pt.text);
+                    if (pt.tables == 0 && !cm_routed) || lost_digits || reordered {
                         return (
                             Ok((
                                 PageText {

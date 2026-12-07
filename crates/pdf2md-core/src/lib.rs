@@ -147,3 +147,11 @@ mod robustness_repro_fixtures;
 mod text_gstate_fixture;
 #[cfg(test)]
 mod regression_tests_text_gstate;
+#[cfg(test)]
+mod cm_fragment_fixture;
+#[cfg(test)]
+mod cm_directory_fixture;
+#[cfg(test)]
+mod regression_tests_cm_fragments;
+#[cfg(test)]
+mod running_furniture_tests;

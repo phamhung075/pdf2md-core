@@ -160,6 +160,8 @@ pub(super) fn walk_content(
 
     // `/ActualText` marked content replaces the text of the shows it wraps.
     let mut actual_text = ActualTextTracker::default();
+    // Text objects placed by the CTM that continue one visual line.
+    let mut ctm_join = CtmJoin::default();
 
     for op in ops {
         if budget.ops_left == 0 {
@@ -168,6 +170,7 @@ pub(super) fn walk_content(
         }
         budget.ops_left -= 1;
         actual_text.observe(doc, chain, op);
+        ctm_join.observe(op);
         let show_start = out.len();
         match op.operator.as_str() {
             "q" => {
@@ -334,11 +337,13 @@ pub(super) fn walk_content(
                         );
                     } else {
                         last_pos_show = false;
+                        ctm_join.before_show(out, &tp);
                         walker_gap(out, &tp);
                         break_column_if_above(out, &tp);
                         show_text(out, &codecs[ci].1, &op.operands);
                         tp.last_show_y = Some(tp.cur_y); tp.last_line_x = tp.line_x;
                         advance_after_show(&mut tp, cur_width, &widths, &codecs[ci].1, &op.operands);
+                        ctm_join.after_show(&tp);
                     }
                 }
             }
@@ -386,8 +391,12 @@ pub(super) fn walk_content(
             // previous show was a positionally-placed glyph, the y-jump already
             // produced the break; suppress the extra newline.
             "T*" | "ET" => {
-                if !last_pos_show && !ends_with_ws(out) {
+                let push_break = !last_pos_show && !ends_with_ws(out);
+                if push_break {
                     out.push('\n');
+                }
+                if op.operator.as_str() == "ET" {
+                    ctm_join.at_et(out, push_break);
                 }
                 if op.operator.as_str() == "T*" {
                     prev_pos = None;

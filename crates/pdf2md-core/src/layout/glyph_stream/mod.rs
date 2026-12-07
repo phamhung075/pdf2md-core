@@ -205,6 +205,13 @@ pub(crate) struct ContentSignals {
     pub td_total: usize,
     /// Of `td_total`, how many carry a horizontal component.
     pub td_horizontal: usize,
+    /// Number of text objects (`BT`) seen anywhere.
+    pub bt_total: usize,
+    /// Of `bt_total`, how many start on the same baseline as the previous text
+    /// object but at a different `x`, through the CTM alone (`q 1 0 0 1 x y cm
+    /// BT … 0 0 Td … ET Q`): a line drawn as several fragments placed by `cm`,
+    /// which the string walker would end at every `ET`.
+    pub bt_same_line: usize,
     /// True when the bounded signal scan stopped early (operator, `Do` or byte
     /// budget), so the routing decision may be based on incomplete signals.
     pub budget_exhausted: bool,

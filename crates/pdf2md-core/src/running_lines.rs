@@ -405,9 +405,14 @@ pub(super) fn tag_running_furniture(blocks: &mut [layout::DocBlock]) {
             if body_counts.get(&n).copied().unwrap_or(0) >= MIN_REPEATS {
                 continue;
             }
-            if top_frac > HEADER_BAND_FRAC && header_counts.get(&n).copied().unwrap_or(0) >= MIN_REPEATS {
+            // A running line keeps to its band: when it repeats as often
+            // outside that band (a directory's "Associate Director", which
+            // falls in the top, bottom and middle of its pages), it is content.
+            let count = |m: &HashMap<String, usize>| m.get(&n).copied().unwrap_or(0);
+            let (head, foot, body) = (count(&header_counts), count(&footer_counts), count(&body_counts));
+            if top_frac > HEADER_BAND_FRAC && head >= MIN_REPEATS && head > foot + body {
                 b.kind = "header".to_string();
-            } else if bottom_frac < FOOTER_BAND_FRAC && footer_counts.get(&n).copied().unwrap_or(0) >= MIN_REPEATS {
+            } else if bottom_frac < FOOTER_BAND_FRAC && foot >= MIN_REPEATS && foot > head + body {
                 b.kind = "footer".to_string();
             }
         }

@@ -205,3 +205,62 @@ pub(crate) fn first_line_looks_like_heading(text: &str) -> bool {
     }
     line.len() < 60 && line.chars().all(|c| c.is_alphanumeric() || c.is_whitespace())
 }
+
+/// Order-insensitive digit-loss check: true when `layout` holds fewer copies of
+/// some digit than `walker`. For pages whose string-walker output concatenates
+/// fragments the geometry engine reads in a different order (chart ticks drawn
+/// bottom-up, labels split across text objects), the digit runs differ while no
+/// value was dropped; a value missing from `layout` still lowers a count.
+pub(crate) fn loses_digit_glyphs(walker: &str, layout: &str) -> bool {
+    const DECIMAL_DIGITS: usize = 10;
+    let count = |s: &str| {
+        let mut n = [0usize; DECIMAL_DIGITS];
+        for d in s.chars().filter_map(|c| c.to_digit(10)) {
+            n[d as usize] += 1;
+        }
+        n
+    };
+    let (w, l) = (count(walker), count(layout));
+    w.iter().zip(l.iter()).any(|(w, l)| l < w)
+}
+
+/// Fewest walker line pairs the layout text must split before its order is
+/// rejected: reflowed prose splits a handful at paragraph and heading edges.
+const MIN_SPLIT_LINE_PAIRS: usize = 8;
+/// The split pairs must also be at least `1 / SPLIT_SHARE_DEN` of the judged
+/// pairs; a page whose stacks are mostly read in order keeps its layout.
+const SPLIT_SHARE_DEN: usize = 4;
+/// Shortest normalized line (alphanumerics only) taking part in a pair.
+const MIN_PAIR_LINE_CHARS: usize = 3;
+/// Judged pairs must cover at least `1 / JUDGED_SHARE_DEN` of the walker
+/// lines: on a table page only the header's few lines are judged, and a
+/// reordered header must not cost the page its table.
+const JUDGED_SHARE_DEN: usize = 3;
+
+/// True when the layout text splits many pairs of consecutive walker lines
+/// that it reproduces as whole lines: the column stacks of a staff directory
+/// (a name over its title, columns side by side) come out of the string walker
+/// in stream order but out of the row-wise geometry reading as three names and
+/// then three titles. Lines are compared on their alphanumerics, so emphasis
+/// and spacing do not matter; table rows never match a walker line whole and
+/// are not judged, and prose splits only the few pairs at its block edges.
+pub(crate) fn reorders_line_pairs(walker: &str, layout: &str) -> bool {
+    let norm = |l: &str| -> String { l.chars().filter(|c| c.is_alphanumeric()).collect() };
+    let lines = |s: &str| -> Vec<String> {
+        s.lines().map(norm).filter(|l| l.chars().count() >= MIN_PAIR_LINE_CHARS).collect()
+    };
+    let (w, l) = (lines(walker), lines(layout));
+    let present: std::collections::HashSet<&str> = l.iter().map(String::as_str).collect();
+    let adjacent: std::collections::HashSet<(&str, &str)> =
+        l.windows(2).map(|p| (p[0].as_str(), p[1].as_str())).collect();
+    let (mut judged, mut kept) = (0usize, 0usize);
+    for p in w.windows(2) {
+        let (a, b) = (p[0].as_str(), p[1].as_str());
+        if a != b && present.contains(a) && present.contains(b) {
+            judged += 1;
+            kept += usize::from(adjacent.contains(&(a, b)));
+        }
+    }
+    let split = judged - kept;
+    split >= MIN_SPLIT_LINE_PAIRS && split * SPLIT_SHARE_DEN >= judged && judged * JUDGED_SHARE_DEN >= w.len()
+}

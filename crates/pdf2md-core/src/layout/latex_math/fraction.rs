@@ -185,6 +185,20 @@ pub fn detect_fractions(stream: &[Vec<Span>], bars: &[RuleSeg]) -> Vec<FractionH
 // Page-level math-aware renderer
 // ---------------------------------------------------------------------------
 
+/// Letters in a row that make a side of a bar-less stack a word, not math.
+const MIN_WORD_LETTERS: usize = 4;
+
+/// True when `text` holds a run of [`MIN_WORD_LETTERS`] or more letters. A
+/// bar-less built-up fraction stacks symbols, digits and short variables; a
+/// chart label wrapped one word per line ("State" over "member") stacks words.
+fn holds_word(text: &str) -> bool {
+    let mut run = 0usize;
+    text.chars().any(|c| {
+        run = if c.is_alphabetic() { run + 1 } else { 0 };
+        run >= MIN_WORD_LETTERS
+    })
+}
+
 /// Detect a built-up fraction WITHOUT an explicit rule, as a stacked pair of
 /// short, similarly-sized glyph runs that are tightly stacked and horizontally
 /// centred. Used when the producer draws no fraction bar (many simple formulas).
@@ -224,6 +238,9 @@ pub(super) fn detect_stacked_fractions(stream: &[Vec<Span>]) -> Vec<FractionHit>
         // (spacing/underline decoration); reject those too, not just
         // over-long ones, or a blank line pair renders as an empty `$\frac{}{}$`.
         if n_len == 0 || d_len == 0 || n_len > 6 || d_len > 6 {
+            continue;
+        }
+        if holds_word(&n_text) || holds_word(&d_text) {
             continue;
         }
         let (nx0, _, nx1, _) = line_bbox(num);

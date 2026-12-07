@@ -6,6 +6,32 @@
 
 use super::*;
 
+/// Baseline tolerance, in device points, for two text objects' CTM origins to
+/// sit on the same visual line.
+const CM_SAME_LINE_EPS: f64 = 0.5;
+/// Minimum horizontal origin move, in device points, for a text object to be
+/// placed somewhere new rather than drawn again at the same origin.
+const CM_MOVE_EPS: f64 = 0.01;
+/// `q` nesting tracked by the CTM scan; deeper saves reuse the current matrix.
+const MAX_SIGNAL_GSTATE_DEPTH: usize = 64;
+
+/// Minimum number of text objects placed by the CTM on the baseline of the
+/// previous one before a page counts as CTM-fragmented.
+const CM_FRAGMENT_MIN: usize = 4;
+/// Share of a page's text objects (`NUM / DEN`) that must be such same-line
+/// fragments: a page that places one text object per line has none.
+const CM_FRAGMENT_SHARE_NUM: usize = 1;
+const CM_FRAGMENT_SHARE_DEN: usize = 3;
+
+impl ContentSignals {
+    /// The page draws its lines as several text objects placed by `cm` on one
+    /// baseline (see [`ContentSignals::bt_same_line`]).
+    pub(crate) fn cm_fragmented(&self) -> bool {
+        self.bt_same_line >= CM_FRAGMENT_MIN
+            && self.bt_same_line * CM_FRAGMENT_SHARE_DEN >= self.bt_total * CM_FRAGMENT_SHARE_NUM
+    }
+}
+
 #[allow(dead_code)]
 pub(crate) fn page_content_signals(
     doc: &Document,
@@ -39,6 +65,11 @@ pub(super) fn scan_content_signals(
     budget: &mut GlyphBudget,
     sig: &mut ContentSignals,
 ) {
+    // CTM placement of text objects (see `ContentSignals::bt_same_line`). Tracked
+    // per stream: a form's origins are only compared with each other.
+    let mut ctm = Mtx::ID;
+    let mut ctm_stack: Vec<Mtx> = Vec::new();
+    let mut last_origin: Option<(f64, f64)> = None;
     for op in ops {
         if budget.ops_left == 0 {
             budget.exhausted = true;
@@ -51,6 +82,24 @@ pub(super) fn scan_content_signals(
             "'" | "\"" => sig.has_quote = true,
             "TD" => sig.has_td_upper = true,
             "Tm" => sig.has_tm = true,
+            "q" if ctm_stack.len() < MAX_SIGNAL_GSTATE_DEPTH => ctm_stack.push(ctm),
+            "Q" => ctm = ctm_stack.pop().unwrap_or(ctm),
+            "cm" => {
+                if let Some(m) = mtx_from(op) {
+                    ctm.pre_mul(&m);
+                }
+            }
+            "BT" => {
+                let origin = ctm.apply(0.0, 0.0);
+                sig.bt_total += 1;
+                if let Some((px, py)) = last_origin {
+                    if (origin.1 - py).abs() <= CM_SAME_LINE_EPS && (origin.0 - px).abs() > CM_MOVE_EPS
+                    {
+                        sig.bt_same_line += 1;
+                    }
+                }
+                last_origin = Some(origin);
+            }
             "Td" => {
                 sig.td_total += 1;
                 if let Some(tx) = op.operands.first().and_then(num) {
