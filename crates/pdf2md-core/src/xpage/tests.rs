@@ -319,3 +319,29 @@ fn appendix_table_caption_is_read_with_a_letter_identifier() {
     let md = run(&pages);
     assert_eq!(count_table_headers(&md, "| | Q1 | Q2 |"), 2, "{md}");
 }
+
+#[test]
+fn a_repeated_two_row_header_is_dropped_from_the_continuation() {
+    // A group header row (colspan form) over a column header row, repeated on
+    // the next page.
+    let head = "| | Group | |\n| --- | --- | --- |\n| Item | 2024 | 2023 |\n";
+    let pages = vec![
+        page(1, &format!("{head}| a1 | 1 | 2 |\n")),
+        page(2, &format!("{head}| a2 | 3 | 4 |\n")),
+    ];
+    let md = run(&pages);
+    assert_eq!(count_table_headers(&md, "| Item | 2024 | 2023 |"), 1, "{md}");
+    assert!(md.contains("| a1 | 1 | 2 |\n| a2 | 3 | 4 |"), "{md}");
+}
+
+#[test]
+fn a_matching_first_body_row_under_a_full_header_is_kept() {
+    // Without a group header row, a continuation's first body row is data
+    // even when it equals the open table's first body row.
+    let pages = vec![
+        page(1, "| Item | Value |\n| --- | --- |\n| Total | 0 |\n| a1 | 1 |\n"),
+        page(2, "| Item | Value |\n| --- | --- |\n| Total | 0 |\n| a2 | 2 |\n"),
+    ];
+    let md = run(&pages);
+    assert_eq!(md.matches("| Total | 0 |").count(), 2, "{md}");
+}

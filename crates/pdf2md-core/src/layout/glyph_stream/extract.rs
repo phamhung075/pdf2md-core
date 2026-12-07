@@ -382,6 +382,14 @@ pub fn extract_page_glyphs(
     } else {
         hits
     };
+    // A header drawn as shaded (or boxed) cells states the table's columns and
+    // header levels exactly; a table under one is rebuilt from it, its
+    // vertically centred and grouped header labels attached as header rows.
+    let hits = if detect_tables {
+        crate::layout::tables::apply_header_grid_model(&lines, hits, &cell_rects, &underline_segs, detect_math)
+    } else {
+        hits
+    };
     // Footnote markers glued onto cell labels render as in prose (`word$^{1}$`)
     // when inline math is on.
     let hits = if detect_tables && detect_math {

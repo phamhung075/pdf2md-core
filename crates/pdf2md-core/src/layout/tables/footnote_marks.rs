@@ -37,6 +37,44 @@ fn is_mark_text(t: &str) -> bool {
     (1..=MAX_MARK_CHARS).contains(&n) && t.chars().all(|c| c.is_ascii_digit() || MARK_SYMBOLS.contains(&c))
 }
 
+/// A marker may start this far (em of the label's font) inside the end of the
+/// word it annotates (word boxes are measured from advances, not ink).
+const MAX_ABUT_OVERLAP_EM: f64 = 0.3;
+
+/// A run of text placed on its own visual line: its text, start and end `x`,
+/// baseline and font size.
+pub(super) struct PlacedWord<'a> {
+    pub text: &'a str,
+    pub x0: f64,
+    pub x1: f64,
+    pub y: f64,
+    pub size: f64,
+}
+
+/// Is `mark` a footnote marker raised on `base`: marker text, set smaller,
+/// its baseline raised by a fraction of an em, starting where `base` ends?
+/// The same geometry [`line_marks`] reads on one visual line, for a marker the
+/// line builder put on its own line (a header label wrapped over lines).
+pub(super) fn is_raised_mark(mark: &PlacedWord, base: &PlacedWord) -> bool {
+    let size = base.size.max(0.1);
+    let rise = mark.y - base.y;
+    let gap = mark.x0 - base.x1;
+    is_mark_text(mark.text.trim())
+        && mark.size <= MAX_MARK_SIZE_RATIO * size
+        && (MIN_RISE_EM * size..=MAX_RISE_EM * size).contains(&rise)
+        && (-MAX_ABUT_OVERLAP_EM * size..=MAX_ABUT_GAP_EM * size).contains(&gap)
+}
+
+/// `word` followed by its footnote marker: `word$^{n}$` when inline math is
+/// on, else glued (`wordn`) as the cell builders emit it.
+pub(super) fn with_mark(word: &str, mark: &str, math: bool) -> String {
+    if math {
+        format!("{word}{}", LatexExpr::superscript(LatexExpr::text(""), LatexExpr::text(mark.trim())).render_inline())
+    } else {
+        format!("{word}{}", mark.trim())
+    }
+}
+
 /// Gap between the end of `prev` and the start of `next`.
 fn gap(prev: &Span, next: &Span) -> f64 {
     next.x - (prev.x + prev.advance)

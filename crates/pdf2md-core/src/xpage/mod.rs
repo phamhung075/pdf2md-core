@@ -33,6 +33,10 @@ struct TableSpan {
 /// with, before any body row.
 const TABLE_PREFIX_LINES: usize = 2;
 
+/// A table whose header row is a group row (colspan form: some cells empty)
+/// carries at most this many more header rows as its first body rows.
+const MAX_EXTRA_HEADER_ROWS: usize = 2;
+
 /// A table a later page's first table may continue.
 struct OpenTable {
     /// Page whose chunk currently holds the open table.
@@ -41,6 +45,10 @@ struct OpenTable {
     header: Vec<String>,
     /// Index, in `pages[page]`, of the open table's last body line.
     last_row: usize,
+    /// Normalised cells of the rows right under a group header row (see
+    /// [`MAX_EXTRA_HEADER_ROWS`]): the rest of a multi-row header, which a
+    /// continuation repeats.
+    extra_header: Vec<Vec<String>>,
     /// Identifier of the caption ("3a") printed above the open table on its
     /// page, if any.
     caption: Option<String>,
@@ -88,8 +96,11 @@ pub(crate) fn merge_continuation_tables(page_md: &mut [(u32, String)]) {
 
         let mut merged = false;
         if let Some((carrier, at)) = merge_target {
-            let body: Vec<String> =
-                pages[p][first.start + TABLE_PREFIX_LINES..=first.end].to_vec();
+            let mut from = first.start + TABLE_PREFIX_LINES;
+            if let Some(op) = open.as_ref() {
+                from += repeated_header_rows(&op.extra_header, &pages[p][from..=first.end]);
+            }
+            let body: Vec<String> = pages[p][from..=first.end].to_vec();
             let moved = body.len();
             pages[p].drain(first.start..=first.end);
             pages[carrier].splice(at..at, body);
@@ -123,12 +134,25 @@ pub(crate) fn merge_continuation_tables(page_md: &mut [(u32, String)]) {
 fn last_open_table(p: usize, lines: &[String], tables: &[TableSpan]) -> Option<OpenTable> {
     let last = tables.last()?;
     let from = tables.len().checked_sub(2).map_or(0, |k| tables[k].end + 1);
+    let header = header_cells(&lines[last.start]);
+    let extra_header = if header.iter().any(String::is_empty) {
+        lines[last.start + TABLE_PREFIX_LINES..=last.end].iter().take(MAX_EXTRA_HEADER_ROWS).map(|l| header_cells(l)).collect()
+    } else {
+        Vec::new()
+    };
     Some(OpenTable {
         page: p,
-        header: header_cells(&lines[last.start]),
+        header,
         last_row: last.end,
+        extra_header,
         caption: last_caption(&lines[from..last.start]),
     })
+}
+
+/// How many of a continuation's first body rows repeat the open table's
+/// extra header rows, in order.
+fn repeated_header_rows(extra_header: &[Vec<String>], body: &[String]) -> usize {
+    extra_header.iter().zip(body).take_while(|(h, line)| h.as_slice() == header_cells(line).as_slice()).count()
 }
 
 /// Every GFM table in a page's lines, in order.

@@ -9,6 +9,8 @@ pub mod borderless;
 pub mod consolidation;
 pub mod footnote_marks;
 mod header_attach;
+pub mod header_grid;
+mod header_grid_body;
 mod header_rows;
 pub mod key_value;
 mod leader_header;
@@ -27,6 +29,7 @@ pub use bordered::{extract_bordered_tables, extract_tables, recover_borderless_t
 pub use borderless::extract_borderless_tables;
 pub use footnote_marks::mark_cell_footnotes;
 pub use header_attach::attach_header_rows;
+pub use header_grid::apply_header_grid_model;
 pub use key_value::append_key_value_boxes;
 pub use leader_table::apply_leader_table_model;
 pub use ledger::{apply_ledger_model, apply_ledger_model_with_rules};

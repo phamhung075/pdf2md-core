@@ -288,7 +288,7 @@ fn fits_as_header(band: &Band, body: &[Band], cols: &[(f64, f64)]) -> bool {
 }
 
 /// A value cell: digits with number punctuation, a leading sign allowed.
-fn is_value(text: &str) -> bool {
+pub(super) fn is_value(text: &str) -> bool {
     let t = text.trim().trim_start_matches(['-', '−', '+', '(']).trim_end_matches([')', '%']);
     t.chars().any(|c| c.is_ascii_digit()) && t.chars().all(|c| c.is_ascii_digit() || matches!(c, '.' | ','))
 }
