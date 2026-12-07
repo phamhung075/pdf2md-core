@@ -22,6 +22,9 @@ mod extract;
 pub use extract::*;
 mod occlusion;
 use occlusion::*;
+mod ink;
+pub use ink::InkBox;
+use ink::InkTracker;
 
 use std::collections::HashMap;
 
@@ -170,6 +173,8 @@ struct GlyphWalk {
     /// Drawn axis-aligned cell rectangles `(x0, y0, x1, y1)`, the raw material
     /// for a grid whose columns are stated per cell rather than by long rules.
     cell_rects: Vec<(f64, f64, f64, f64)>,
+    /// Every painted subpath's device bounding box (see [`ink`]).
+    ink: Vec<InkBox>,
     vertical_up_chars: usize,
     vertical_down_chars: usize,
 }

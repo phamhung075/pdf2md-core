@@ -81,7 +81,7 @@ const H1_MIN_RATIO: f64 = 1.6;
 const H2_MIN_RATIO: f64 = 1.3;
 /// H3: modestly larger than body, and bold (size alone at this ratio is too
 /// weak a cue).
-const H3_MIN_RATIO: f64 = 1.15;
+pub(crate) const H3_MIN_RATIO: f64 = 1.15;
 /// Below this ratio a line opening in lowercase is a continuation, never a
 /// heading (see the lowercase guard in [`detect_heading_level`]).
 const LOWERCASE_GUARD_MAX_RATIO: f64 = 1.4;

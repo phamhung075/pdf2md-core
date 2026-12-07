@@ -15,6 +15,8 @@ struct GlyphPrefix {
     vertical_segs: Vec<(f64, f64, f64)>,
     /// Drawn axis-aligned cell rectangles (see [`GlyphWalk`]).
     cell_rects: Vec<(f64, f64, f64, f64)>,
+    /// Every painted subpath's bounding box (chart plot recognition).
+    ink: Vec<InkBox>,
     vertical_up_chars: usize,
     vertical_down_chars: usize,
     page_height: f64,
@@ -66,6 +68,7 @@ fn extract_glyph_prefix(doc: &Document, page_id: ObjectId) -> Result<GlyphPrefix
         underline_segs,
         vertical_segs,
         cell_rects,
+        ink,
         vertical_up_chars,
         vertical_down_chars,
     } = walk;
@@ -77,6 +80,7 @@ fn extract_glyph_prefix(doc: &Document, page_id: ObjectId) -> Result<GlyphPrefix
         underline_segs,
         vertical_segs,
         cell_rects,
+        ink,
         vertical_up_chars,
         vertical_down_chars,
         page_height,
@@ -137,6 +141,7 @@ pub fn extract_page_glyphs(
         underline_segs,
         vertical_segs,
         cell_rects,
+        ink,
         vertical_up_chars,
         vertical_down_chars,
         mut page_height,
@@ -238,10 +243,18 @@ pub fn extract_page_glyphs(
         crate::layout::skew::DEFAULT_MAX_SKEW_DEG,
         crate::layout::skew::COARSE_STEP_DEG,
     );
-    let mut lines = if skew_deg.abs() >= crate::layout::skew::MIN_SKEW_TO_CORRECT_DEG {
+    let lines = if skew_deg.abs() >= crate::layout::skew::MIN_SKEW_TO_CORRECT_DEG {
         build_lines(&crate::layout::skew::deskew_spans(&horizontal_spans, skew_deg))
     } else {
         build_lines(&horizontal_spans)
+    };
+    // Vector charts: their tick, data and legend labels leave the page's lines
+    // before table, heading and reading-order analysis (one placeholder line
+    // keeps each chart's place) and come back as one block after rendering.
+    let (mut lines, charts) = if detect_layout {
+        crate::layout::charts::split_charts(lines, &ink)
+    } else {
+        (lines, Vec::new())
     };
     if std::env::var("PDF2MD_DEBUG").is_ok() {
         for (i, l) in lines.iter().enumerate() {
@@ -390,6 +403,10 @@ pub fn extract_page_glyphs(
     } else {
         Vec::new()
     };
+    if !charts.is_empty() {
+        text = crate::layout::charts::splice_text(&text, &charts);
+        crate::layout::charts::splice_blocks(&mut blocks, &charts);
+    }
 
     // Emit one "table" zone per recovered canvas grid so callers can visualise
     // the detected layer. Reading-order fragments (body/list text) that fall

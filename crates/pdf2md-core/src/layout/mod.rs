@@ -5,6 +5,7 @@
 //! High-performance geometry-based text layout reconstruction and semantic AST pipeline.
 
 pub mod ast;
+pub(crate) mod charts;
 pub mod glyph_stream;
 pub mod latex_math;
 pub mod reading_order;

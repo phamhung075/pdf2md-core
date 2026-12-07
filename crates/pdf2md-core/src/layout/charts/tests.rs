@@ -1,0 +1,118 @@
+// Copyright (c) 2026 Dai Hung PHAM. All rights reserved.
+// SPDX-License-Identifier: BSL-1.1
+// Licensed under the Business Source License 1.1 (BSL-1.1).
+
+use super::axis::find_axes;
+use super::tokens::{tick_value, tokenize};
+use crate::layout::glyph_stream::InkBox;
+use crate::layout::Span;
+
+fn span(text: &str, x: f64, y: f64, size: f64) -> Span {
+    Span {
+        text: text.into(),
+        x,
+        y,
+        size,
+        advance: 0.556 * size * text.chars().count() as f64,
+        word_advance: 0.556 * size * text.chars().count() as f64,
+        is_bold: false,
+        is_italic: false,
+        is_underline: false,
+        is_vertical: false,
+    }
+}
+
+/// Six right-aligned `$T` ticks, 20pt apart, one visual line each.
+fn tick_lines() -> Vec<Vec<Span>> {
+    (0..6)
+        .rev()
+        .map(|i| {
+            let t = format!("${:.1}T", i as f64 * 0.5);
+            vec![span(&t, 80.0 - 0.556 * 7.0 * t.len() as f64, 100.0 + 20.0 * i as f64, 7.0)]
+        })
+        .collect()
+}
+
+fn gridlines() -> Vec<InkBox> {
+    (0..6).map(|i| InkBox { x0: 83.0, y0: 102.5 + 20.0 * i as f64, x1: 300.0, y1: 102.5 + 20.0 * i as f64 }).collect()
+}
+
+#[test]
+fn tick_values_parse_units_signs_and_groups() {
+    for (t, v) in [("0", 0.0), ("$0.5T", 0.5), ("25%", 25.0), ("\u{2212}2", -2.0), ("-10", -10.0), ("1,250", 1250.0), ("2024", 2024.0), ("$600B", 600.0)] {
+        assert_eq!(tick_value(t), Some(v), "{t}");
+    }
+    for t in ["", "Total", "1.", "12,5", "1,23", "2016-2025", "Q1", "$", "-", "1.2.3", "12345678901"] {
+        assert_eq!(tick_value(t), None, "{t}");
+    }
+}
+
+#[test]
+fn an_evenly_stepped_tick_stack_beside_gridlines_is_an_axis() {
+    let lines = tick_lines();
+    let toks = tokenize(&lines);
+    let axes = find_axes(&toks, &gridlines());
+    assert_eq!(axes.len(), 1, "{axes:?}");
+    assert!(axes[0].vertical && axes[0].toks.len() == 6);
+}
+
+#[test]
+fn a_tick_stack_with_no_plot_ink_is_not_an_axis() {
+    let toks = tokenize(&tick_lines());
+    assert!(find_axes(&toks, &[]).is_empty());
+    let far = vec![InkBox { x0: 500.0, y0: 100.0, x1: 560.0, y1: 200.0 }];
+    assert!(find_axes(&toks, &far).is_empty(), "ink far from the labels is not plot ink");
+}
+
+#[test]
+fn a_tick_stack_sharing_rows_with_a_value_column_is_a_table() {
+    let mut lines = tick_lines();
+    for (k, l) in lines.iter_mut().enumerate() {
+        l.push(span(&format!("{}", 17 + 3 * k * k), 200.0, l[0].y, 7.0));
+    }
+    let toks = tokenize(&lines);
+    assert!(find_axes(&toks, &gridlines()).is_empty(), "row labels of a table are not an axis");
+}
+
+#[test]
+fn uneven_values_are_not_an_axis() {
+    let lines: Vec<Vec<Span>> = [3.0, 7.0, 8.0, 15.0, 16.0]
+        .iter()
+        .enumerate()
+        .map(|(i, v)| vec![span(&format!("{v}"), 70.0, 200.0 - 20.0 * i as f64, 7.0)])
+        .collect();
+    let toks = tokenize(&lines);
+    assert!(find_axes(&toks, &gridlines()).is_empty());
+}
+
+#[test]
+fn table_rules_running_under_the_labels_are_not_plot_ink() {
+    let toks = tokenize(&tick_lines());
+    let rules: Vec<InkBox> = (0..6).map(|i| InkBox { x0: 40.0, y0: 97.0 + 20.0 * i as f64, x1: 300.0, y1: 97.5 + 20.0 * i as f64 }).collect();
+    let mut frame = rules.clone();
+    frame.push(InkBox { x0: 40.0, y0: 90.0, x1: 300.0, y1: 210.0 });
+    assert!(find_axes(&toks, &rules).is_empty(), "rules crossing the labels");
+    assert!(find_axes(&toks, &frame).is_empty(), "a box drawn around the labels");
+}
+
+#[test]
+fn a_tick_stack_beside_a_ragged_right_aligned_column_is_a_table() {
+    let mut lines = tick_lines();
+    for (l, v) in lines.iter_mut().zip(["9.5", "1,204.7", "88", "15,002.3", "7", "301.4"]) {
+        let w = 0.556 * 7.0 * v.chars().count() as f64;
+        l.push(span(v, 250.0 - w, l[0].y, 7.0));
+    }
+    let toks = tokenize(&lines);
+    assert!(find_axes(&toks, &gridlines()).is_empty(), "right-aligned cells share the rows");
+}
+
+#[test]
+fn a_dual_axis_plot_keeps_both_axes() {
+    let mut lines = tick_lines();
+    for (k, l) in lines.iter_mut().enumerate() {
+        l.push(span(&format!("{}", 50 - 10 * k as i32), 303.0, l[0].y, 7.0));
+    }
+    let toks = tokenize(&lines);
+    let axes = find_axes(&toks, &gridlines());
+    assert_eq!(axes.len(), 2, "plot ink between the two stacks: {axes:?}");
+}

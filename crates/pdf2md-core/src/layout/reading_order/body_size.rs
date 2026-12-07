@@ -27,7 +27,7 @@ use super::*;
 /// mistaken for a heading. Cluster near-identical sizes first, then vote, so the
 /// body and the genuinely smaller table text stay separate classes but the
 /// body's own metric jitter does not split its vote.
-pub(super) fn estimate_body_size(sizes: &[f64]) -> f64 {
+pub(crate) fn estimate_body_size(sizes: &[f64]) -> f64 {
     if sizes.is_empty() {
         return 10.0;
     }

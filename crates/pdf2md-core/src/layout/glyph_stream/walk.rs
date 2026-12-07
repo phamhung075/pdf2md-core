@@ -134,6 +134,7 @@ pub(super) fn walk_glyphs(
     let mut path_start: Option<(f64, f64)> = None;
     // White-outs painted over earlier text (see `occlusion`).
     let mut paint = PaintTracker::new(paint_state);
+    let mut ink = InkTracker::default();
 
     for op in ops {
         if budget.ops_left == 0 {
@@ -142,6 +143,7 @@ pub(super) fn walk_glyphs(
         }
         budget.ops_left -= 1;
         paint.observe(doc, chain, op, &ctm, spans.len());
+        ink.observe(op, &ctm);
         match op.operator.as_str() {
             "q" => ctm_stack.push(ctm),
             "Q" => {
@@ -448,6 +450,7 @@ pub(super) fn walk_glyphs(
                 underline_segs.extend(sub.underline_segs);
                 vertical_segs.extend(sub.vertical_segs);
                 cell_rects.extend(sub.cell_rects);
+                ink.merge(sub.ink);
                 vertical_up_chars += sub.vertical_up_chars;
                 vertical_down_chars += sub.vertical_down_chars;
             }
@@ -461,6 +464,7 @@ pub(super) fn walk_glyphs(
         underline_segs,
         vertical_segs,
         cell_rects,
+        ink: ink.boxes,
         vertical_up_chars,
         vertical_down_chars,
     }
