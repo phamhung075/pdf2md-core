@@ -40,7 +40,7 @@ use crate::text_extract::{
 };
 use crate::layout::latex_math::render_math;
 use crate::layout::reading_order::{build_doc_blocks, page_two_columns, render_cluster, render_human_order};
-use crate::layout::tables::{find_gap_tables, find_tables, render_with_tables};
+use crate::layout::tables::{find_gap_tables, find_tables};
 
 // ---------------------------------------------------------------------------
 // 2x3 affine matrix (PDF matrix: [a b c d e f])

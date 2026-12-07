@@ -116,3 +116,36 @@ fn a_dual_axis_plot_keeps_both_axes() {
     let axes = find_axes(&toks, &gridlines());
     assert_eq!(axes.len(), 2, "plot ink between the two stacks: {axes:?}");
 }
+
+/// A table header of five years over value rows, two label-only group rows
+/// between them (so the first values sit six em below the years), with row
+/// rules under every row.
+fn year_header_table(value_rows: usize) -> (Vec<Vec<Span>>, Vec<InkBox>) {
+    const RIGHTS: [f64; 5] = [286.0, 340.0, 394.0, 448.0, 501.0];
+    let w = |s: &str| 0.556 * 7.0 * s.chars().count() as f64;
+    let mut header = vec![span("Item", 158.0, 600.0, 7.0)];
+    for (r, y) in RIGHTS.iter().zip(["2024", "2023", "2022", "2021", "2020"]) {
+        header.push(span(y, r - w(y), 600.0, 7.0));
+    }
+    let mut lines = vec![header];
+    lines.push(vec![span("Placeholder group", 97.0, 586.0, 7.0)]);
+    lines.push(vec![span("Placeholder subgroup", 97.0, 572.0, 7.0)]);
+    for k in 0..value_rows {
+        let y = 558.0 - 14.0 * k as f64;
+        let mut l = vec![span("Placeholder count", 97.0, y, 7.0)];
+        for (j, r) in RIGHTS.iter().enumerate() {
+            let v = format!("{}", 40 + 7 * j + 3 * k * k);
+            l.push(span(&v, r - w(&v), y, 7.0));
+        }
+        lines.push(l);
+    }
+    let ink = (0..lines.len()).map(|k| InkBox { x0: 90.0, y0: 596.0 - 14.0 * k as f64, x1: 520.0, y1: 596.0 - 14.0 * k as f64 }).collect();
+    (lines, ink)
+}
+
+#[test]
+fn a_year_header_over_value_rows_is_not_an_axis() {
+    let (lines, ink) = year_header_table(4);
+    let toks = tokenize(&lines);
+    assert!(find_axes(&toks, &ink).is_empty(), "a table's year header is not a category axis");
+}

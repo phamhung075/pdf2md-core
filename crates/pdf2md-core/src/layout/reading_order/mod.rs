@@ -25,6 +25,8 @@ use zones::*;
 mod zones_extend;
 mod lines;
 pub use lines::*;
+mod band_render;
+pub(crate) use band_render::*;
 mod page_numbers;
 pub use page_numbers::*;
 mod render;

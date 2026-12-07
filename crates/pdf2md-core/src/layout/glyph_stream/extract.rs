@@ -408,7 +408,12 @@ pub fn extract_page_glyphs(
     let table_rendered = !hits.is_empty();
     let mut text = if table_rendered {
         // Byte-identical to the plain text renderer when no table is found.
-        render_with_tables(&lines, &hits, page_height, Some(page_width))
+        let render: crate::layout::reading_order::LineRenderer = if detect_math {
+            crate::layout::latex_math::render_math_line
+        } else {
+            crate::layout::reading_order::render_line_text
+        };
+        crate::layout::tables::render_with_tables_using(&lines, &hits, page_height, Some(page_width), render)
     } else if detect_layout {
         if detect_math {
             render_math(&lines, &underline_segs, page_height, true, Some(page_width))

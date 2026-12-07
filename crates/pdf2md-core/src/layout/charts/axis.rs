@@ -14,6 +14,7 @@
 
 use std::collections::HashSet;
 
+use super::table_header::heads_value_rows;
 use super::tokens::{tick_value, Tok};
 use crate::layout::glyph_stream::InkBox;
 
@@ -84,7 +85,10 @@ pub(crate) fn find_axes(toks: &[Tok], ink: &[InkBox]) -> Vec<Axis> {
     // Only an axis with its own plot ink vouches for the rows it shares: a
     // table's two stepped columns (income "at least" / "less than") do not.
     let on_axis: HashSet<usize> = inked.iter().flat_map(|a| a.toks.iter().copied()).collect();
-    inked.iter().filter(|a| !is_table_line(a, toks, &on_axis)).cloned().collect()
+    // A horizontal run heading rows of labelled values is a table's column
+    // header, however far below it the first value row starts.
+    let header = |a: &Axis| !a.vertical && heads_value_rows(&a.toks, a.pitch, toks);
+    inked.iter().filter(|a| !is_table_line(a, toks, &on_axis) && !header(a)).cloned().collect()
 }
 
 /// Tick tokens whose `edge` agrees, each group sorted top-down.

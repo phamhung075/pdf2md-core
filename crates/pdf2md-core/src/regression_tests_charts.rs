@@ -41,6 +41,15 @@ impl Page {
         let font = if bold { "F2" } else { "F1" };
         self.ops.push(format!("BT /{font} {size} Tf 1 0 0 1 {x:.2} {y:.2} Tm ({}) Tj ET", pdf_string(s)));
     }
+    /// Consecutive runs, each `(size, rise, text)`, placed at their real
+    /// Helvetica advances so a raised footnote marker sits exactly after the
+    /// word it follows.
+    pub(crate) fn runs(&mut self, mut x: f64, y: f64, parts: &[(f64, f64, &str)]) {
+        for &(size, rise, s) in parts {
+            self.text(false, size, x, y + rise, s);
+            x += s.bytes().map(|b| crate::glyph_data::HELVETICA_WIDTHS[b as usize]).sum::<f64>() * size / 1000.0;
+        }
+    }
     pub(crate) fn right(&mut self, size: f64, x1: f64, y: f64, s: &str) {
         self.text(false, size, x1 - width(s, size), y, s);
     }

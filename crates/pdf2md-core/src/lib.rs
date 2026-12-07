@@ -134,6 +134,8 @@ mod regression_tests_charts;
 #[cfg(test)]
 mod regression_tests_charts_guards;
 #[cfg(test)]
+mod regression_tests_ruled_report_tables;
+#[cfg(test)]
 mod regression_tests_actual_text;
 #[cfg(test)]
 mod regression_tests_rule_bands;

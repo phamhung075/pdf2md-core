@@ -172,7 +172,7 @@ use super::column_band_tests_common::*;
         let mut out = String::new();
         let mut prev = None;
         let mut ls = ListRunState::default();
-        push_band_lines(&mut out, &bands, &mut prev, &mut ls, 10.0, None);
+        push_band_lines(&mut out, &bands, &mut prev, &mut ls, 10.0, None, render_line_text);
         assert!(
             out.contains("\n\n"),
             "no blank line between column streams: {out:?}"

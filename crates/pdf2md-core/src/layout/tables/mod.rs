@@ -44,7 +44,8 @@ use groups::de_overlap_tables;
 
 use crate::layout::glyph_stream::Span;
 use crate::layout::reading_order::{
-    body_size_for, detect_column_bands, is_bare_page_number_line, push_band_lines, ListRunState,
+    body_size_for, detect_column_bands, is_bare_page_number_line, push_band_lines, render_line_text, LineRenderer,
+    ListRunState,
 };
 use crate::models::CanvasTable;
 
@@ -70,6 +71,19 @@ pub fn render_with_tables(
     tables: &[TableHit],
     page_height: f64,
     page_width: Option<f64>,
+) -> String {
+    render_with_tables_using(lines, tables, page_height, page_width, render_line_text)
+}
+
+/// `render_with_tables` with the renderer for the non-table lines chosen by
+/// the caller: with inline math on, the prose around a table renders its
+/// super/subscripts (footnote markers) exactly as on a page without a table.
+pub(crate) fn render_with_tables_using(
+    lines: &[Vec<Span>],
+    tables: &[TableHit],
+    page_height: f64,
+    page_width: Option<f64>,
+    render: LineRenderer,
 ) -> String {
     let mut out = String::new();
     let mut prev_line_y: Option<f64> = None;
@@ -150,7 +164,7 @@ pub fn render_with_tables(
                              list_state: &mut ListRunState| {
                 if had_side {
                     let bands = detect_column_bands(&side_content);
-                    push_band_lines(out, &bands, prev_line_y, list_state, body_size, page_width);
+                    push_band_lines(out, &bands, prev_line_y, list_state, body_size, page_width, render);
                 }
             };
             let emit_table = |out: &mut String, hit: &TableHit| {
@@ -211,7 +225,7 @@ pub fn render_with_tables(
             seg
         };
         let bands = detect_column_bands(seg);
-        push_band_lines(&mut out, &bands, &mut prev_line_y, &mut list_state, body_size, page_width);
+        push_band_lines(&mut out, &bands, &mut prev_line_y, &mut list_state, body_size, page_width, render);
         i = seg_end;
     }
 

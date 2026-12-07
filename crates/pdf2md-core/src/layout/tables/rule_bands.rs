@@ -21,6 +21,9 @@
 //! the body bands' own cells. A region the generic passes already recovered as
 //! one table is left alone.
 
+#[path = "rule_bands_two_column.rs"]
+mod two_column;
+
 use super::rulers::{line_words, min_gutter_for, row_cells, TableHit};
 use crate::layout::glyph_stream::Span;
 use crate::models::BoundingBox;
@@ -177,10 +180,10 @@ fn row_runs(bands: &[Band]) -> Vec<std::ops::Range<usize>> {
 /// state the modal (and largest-agreeing) cell count. `None` when too few
 /// bands state every column or their cells do not line up into that many
 /// disjoint intervals.
-fn columns(bands: &[Band]) -> Option<Vec<(f64, f64)>> {
+fn columns(bands: &[Band], min_cols: usize) -> Option<Vec<(f64, f64)>> {
     let full: Vec<&Vec<Cell>> = bands
         .iter()
-        .filter(|b| b.lines.len() == 1 && b.cells[0].len() >= MIN_COLS)
+        .filter(|b| b.lines.len() == 1 && b.cells[0].len() >= min_cols)
         .map(|b| &b.cells[0])
         .collect();
     let max_cols = full.iter().map(|c| c.len()).max()?;
@@ -295,9 +298,17 @@ pub(super) fn is_value(text: &str) -> bool {
 
 /// The table one run of bands describes.
 fn run_table(bands: &[Band], family: &[Rule]) -> Option<TableHit> {
-    let cols = columns(bands)?;
     let header = !bands[0].cells.iter().flatten().any(|c| is_value(&c.2));
+    let (cols, two_col) = match columns(bands, MIN_COLS) {
+        Some(cols) => (cols, false),
+        // A two-column list must open with its header band (checked below).
+        None if header => (columns(bands, two_column::COLS).filter(|c| c.len() == two_column::COLS)?, true),
+        None => return None,
+    };
     if header && !fits_as_header(&bands[0], &bands[1..], &cols) {
+        if two_col {
+            return None;
+        }
         // A heading between the rules above the table: start at the next band.
         let next = bands.iter().skip(1).position(|b| !b.lines.is_empty())? + 1;
         return run_table(&bands[next..], &family[next..]);
@@ -315,6 +326,9 @@ fn run_table(bands: &[Band], family: &[Rule]) -> Option<TableHit> {
     }
     let used = &bands[..used];
     if rows.len() < MIN_FULL_ROWS + usize::from(header) {
+        return None;
+    }
+    if two_col && !two_column::reads_as_list_table(&rows) {
         return None;
     }
     let start = used.iter().flat_map(|b| b.lines.iter()).min().copied()?;

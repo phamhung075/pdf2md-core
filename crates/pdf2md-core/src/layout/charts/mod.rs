@@ -18,6 +18,7 @@
 mod axis;
 mod compose;
 mod region;
+mod table_header;
 mod tokens;
 #[cfg(test)]
 mod tests;
