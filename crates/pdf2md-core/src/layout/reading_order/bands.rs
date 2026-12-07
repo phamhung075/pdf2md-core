@@ -298,7 +298,8 @@ pub(super) fn project_full_band(rows: Vec<Vec<Span>>, allow_stacks: bool, out: &
         out.push(ColumnBand::Full(rows));
         return;
     }
-    if let Some((start, end, left, right)) = projection_columns_region(&rows) {
+    let trim = if allow_stacks { EdgeTrim::Allowed } else { EdgeTrim::Never };
+    if let Some((start, end, left, right)) = projection_columns_region(&rows, trim) {
         if start > 0 {
             project_full_band(rows[..start].to_vec(), allow_stacks, out, depth + 1);
         }

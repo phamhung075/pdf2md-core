@@ -130,7 +130,7 @@ pub fn render_math(
     let mut out = String::new();
     for (ci, stream) in streams.iter().enumerate() {
         if ci > 0 && !out.is_empty() {
-            out.push('\n');
+            out.push_str(crate::layout::reading_order::stream_separator(&streams[ci - 1], stream));
         }
         out.push_str(&render_math_stream(stream, bars, page_height, drop_furniture, body_size, page_width));
     }

@@ -44,7 +44,7 @@ use groups::de_overlap_tables;
 
 use crate::layout::glyph_stream::Span;
 use crate::layout::reading_order::{
-    body_size_for, detect_column_bands, is_bare_page_number_line, push_band_lines, render_line_text, LineRenderer,
+    body_size_for, detect_column_bands, detect_reading_bands, is_bare_page_number_line, push_band_lines, render_line_text, LineRenderer,
     ListRunState,
 };
 use crate::models::CanvasTable;
@@ -224,7 +224,7 @@ pub(crate) fn render_with_tables_using(
         } else {
             seg
         };
-        let bands = detect_column_bands(seg);
+        let bands = detect_reading_bands(seg);
         push_band_lines(&mut out, &bands, &mut prev_line_y, &mut list_state, body_size, page_width, render);
         i = seg_end;
     }

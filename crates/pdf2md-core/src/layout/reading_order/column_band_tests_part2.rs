@@ -235,7 +235,7 @@ use super::column_band_tests_common::*;
             lines.push(mc_three_col_row(780.0 - i as f64 * 12.0));
         }
         // The projection finds the two gutters directly.
-        let region = multi_column_projection(&lines).expect("3 columns recovered");
+        let region = multi_column_projection(&lines, ColumnProof::AnyProseColumn).expect("3 columns recovered");
         assert_eq!(region.columns.len(), 3, "must recover three columns");
         // Each column is a single column's text, in reading order.
         let first: String = region.columns[0]
@@ -263,7 +263,7 @@ use super::column_band_tests_common::*;
             lines.push(v);
         }
         assert!(
-            multi_column_projection(&lines).is_none(),
+            multi_column_projection(&lines, ColumnProof::AnyProseColumn).is_none(),
             "single-column prose must not project into columns"
         );
         assert_eq!(page_read_order(&lines).len(), 1);

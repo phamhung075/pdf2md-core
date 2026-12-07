@@ -8,6 +8,10 @@ mod columns;
 pub use columns::*;
 mod projection;
 pub use projection::*;
+mod projection_region;
+use projection_region::*;
+mod projection_trim;
+use projection_trim::*;
 mod multi_column;
 use multi_column::*;
 mod read_order;
@@ -216,3 +220,8 @@ mod band_repair_tests;
 
 #[cfg(test)]
 mod wrap_join_tests;
+
+#[cfg(test)]
+mod column_gutter_tests;
+#[cfg(test)]
+mod column_gutter_tests_part2;

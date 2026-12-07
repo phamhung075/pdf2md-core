@@ -6,6 +6,31 @@
 
 use super::*;
 
+/// Widest white corridor, in em of the body type, that
+/// [`ColumnProof::EveryProseColumn`] accepts between two neighbouring columns.
+/// Multi-column prose is set with gutters of one to three ems; a field grid
+/// (label/value pairs, a staff directory) spaces its columns by their content
+/// and leaves more white than that between them.
+const MAX_PROSE_GUTTER_EM: f64 = 4.0;
+
+/// Largest x difference (pt) at which two rows' spans count as set at the same
+/// position, for [`repeats_record_layout`].
+const RECORD_X_TOLERANCE_PT: f64 = 1.0;
+
+/// How much a 3+-column region must prove before it is read column by column.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum ColumnProof {
+    /// One wrapped-prose column is enough: a table-free page, where the
+    /// alternative is reading the whole page row by row.
+    AnyProseColumn,
+    /// Every column must be wrapped prose behind a prose-width gutter: the
+    /// stretches between a page's tables, where short side-by-side columns are
+    /// usually a field grid or a map's labels that the table scanner left
+    /// behind, and reading them column by column breaks label/value pairs and
+    /// cuts a prose line that only grazes the region.
+    EveryProseColumn,
+}
+
 /// Recover a page region of 3+ narrow columns.
 ///
 /// Every other reading-order detector models a *single* gutter
@@ -24,7 +49,7 @@ use super::*;
 /// (>=3 columns), each column to read as wrapped multi-word prose, and the
 /// region to span several rows. A page it cannot read this way returns `None`
 /// and falls back to the single linear stream exactly as before.
-pub(super) fn multi_column_projection(lines: &[Vec<Span>]) -> Option<MultiColumnRegion> {
+pub(super) fn multi_column_projection(lines: &[Vec<Span>], proof: ColumnProof) -> Option<MultiColumnRegion> {
     const MIN_REGION_ROWS: usize = 8;
     const MIN_GAP_EM: f64 = 0.4;
     const MIN_COL_WIDTH_EM: f64 = 3.0;
@@ -218,8 +243,46 @@ pub(super) fn multi_column_projection(lines: &[Vec<Span>]) -> Option<MultiColumn
     if selected.len() < 2 {
         return None;
     }
-    if !columns.iter().any(|col| wrapped_prose(col)) {
+    let proven = match proof {
+        ColumnProof::AnyProseColumn => columns.iter().any(|col| wrapped_prose(col)),
+        ColumnProof::EveryProseColumn => {
+            columns.iter().all(|col| wrapped_prose(col) && !repeats_record_layout(col))
+                && widest_gutter(&columns) <= MAX_PROSE_GUTTER_EM * body
+        }
+    };
+    if !proven {
         return None;
     }
     Some(MultiColumnRegion { start, end, columns })
+}
+
+/// Whether most consecutive rows of `col` repeat one layout: the same number
+/// of spans (at least two), each starting at the same x. That is a stack of
+/// identical records (a form's `Label: ____` fields), not prose, whose word
+/// positions shift from line to line.
+fn repeats_record_layout(col: &[Vec<Span>]) -> bool {
+    let same = |a: &Vec<Span>, b: &Vec<Span>| {
+        a.len() >= 2
+            && a.len() == b.len()
+            && a.iter().zip(b).all(|(x, y)| (x.x - y.x).abs() <= RECORD_X_TOLERANCE_PT)
+    };
+    let pairs = col.len().saturating_sub(1);
+    pairs > 0 && 2 * col.windows(2).filter(|w| same(&w[0], &w[1])).count() >= pairs
+}
+
+/// Widest white corridor between two neighbouring columns of a region: the
+/// next column's leftmost start minus the column's rightmost end.
+fn widest_gutter(columns: &[Vec<Vec<Span>>]) -> f64 {
+    let edge = |col: &Vec<Vec<Span>>, right: bool| {
+        let xs = col.iter().flatten().map(|s| if right { s.x + s.advance } else { s.x });
+        if right {
+            xs.fold(f64::NEG_INFINITY, f64::max)
+        } else {
+            xs.fold(f64::INFINITY, f64::min)
+        }
+    };
+    columns
+        .windows(2)
+        .map(|w| edge(&w[1], false) - edge(&w[0], true))
+        .fold(0.0f64, f64::max)
 }

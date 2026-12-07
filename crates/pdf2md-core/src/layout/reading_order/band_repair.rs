@@ -40,9 +40,9 @@ fn columns_of(band: &ColumnBand) -> Option<ColumnStreams<'_>> {
     }
 }
 
-/// Midpoint of the tightest corridor a column band's own rows leave: the
-/// rightmost left-column ink and the leftmost right-column ink.
-fn column_gutter(left: &[Vec<Span>], right: &[Vec<Span>]) -> Option<f64> {
+/// The tightest white corridor a column band's own rows leave: the rightmost
+/// left-column ink and the leftmost right-column ink, `(left_end, right_start)`.
+fn column_corridor(left: &[Vec<Span>], right: &[Vec<Span>]) -> Option<(f64, f64)> {
     let left_end = left
         .iter()
         .flat_map(|r| r.iter())
@@ -56,10 +56,29 @@ fn column_gutter(left: &[Vec<Span>], right: &[Vec<Span>]) -> Option<f64> {
         .map(|s| s.x)
         .fold(f64::INFINITY, f64::min);
     if left_end.is_finite() && right_start.is_finite() && left_end < right_start {
-        Some(0.5 * (left_end + right_start))
+        Some((left_end, right_start))
     } else {
         None
     }
+}
+
+/// Midpoint of [`column_corridor`].
+fn column_gutter(left: &[Vec<Span>], right: &[Vec<Span>]) -> Option<f64> {
+    column_corridor(left, right).map(|(l, r)| 0.5 * (l + r))
+}
+
+/// Whether two column bands describe the same column boundary.
+///
+/// Matching gutter *midpoints* is not enough on its own: a band whose left
+/// rows are short paragraph tails has its midpoint far left of the column
+/// edge, while a band of justified rows has it at the edge, so the two pieces
+/// of one block fail the midpoint tolerance and are emitted one after the
+/// other (left-top, right-top, left-bottom, right-bottom). Two bands whose
+/// white corridors overlap share a vertical line of white that separates both
+/// of their columns, which is the boundary itself.
+fn corridors_match(a: (f64, f64), b: (f64, f64)) -> bool {
+    let mid = |c: (f64, f64)| 0.5 * (c.0 + c.1);
+    gutters_match(mid(a), mid(b)) || a.0.max(b.0) < a.1.min(b.1)
 }
 
 /// Whether two gutters describe the same column boundary.
@@ -307,8 +326,8 @@ pub(super) fn repair_column_bands(mut bands: Vec<ColumnBand>) -> Vec<ColumnBand>
                 (
                     ColumnBand::Columns { left: l1, right: r1 },
                     ColumnBand::Columns { left: l2, right: r2 },
-                ) => match (column_gutter(l1, r1), column_gutter(l2, r2)) {
-                    (Some(a), Some(b)) if gutters_match(a, b) => {
+                ) => match (column_corridor(l1, r1), column_corridor(l2, r2)) {
+                    (Some(a), Some(b)) if corridors_match(a, b) => {
                         let b_size = l2
                             .iter()
                             .chain(r2.iter())

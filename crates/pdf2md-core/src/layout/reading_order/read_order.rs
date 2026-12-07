@@ -48,28 +48,59 @@ const MAX_SEGMENT_RECURSION_DEPTH: usize = 512;
 /// applying it to an arbitrary slice would let a partial layout masquerade as
 /// a page-wide one.
 pub(super) fn read_order_segmented(lines: &[Vec<Span>]) -> Vec<Vec<Vec<Span>>> {
-    read_order_segmented_at(lines, 0)
+    let bands = reading_bands_at(lines, 0, ColumnProof::AnyProseColumn);
+    if matches!(bands.as_slice(), [ColumnBand::Full(_)]) {
+        return vec![lines.to_vec()];
+    }
+    let mut streams = Vec::new();
+    for band in bands {
+        match band {
+            ColumnBand::Full(rows) => streams.push(rows),
+            ColumnBand::Columns { left, right } => {
+                streams.push(left);
+                streams.push(right);
+            }
+            ColumnBand::Stacks(columns) => streams.extend(columns),
+        }
+    }
+    streams
 }
 
-fn read_order_segmented_at(lines: &[Vec<Span>], depth: usize) -> Vec<Vec<Vec<Span>>> {
+/// Band a run of a page's lines into its reading-order blocks, recovering
+/// 3+-column regions as well as two-column ones.
+///
+/// This is the one segmentation both renderers use: the table-free path
+/// flattens it into streams (`read_order_segmented`), and the table path
+/// renders the non-table stretches between tables with it. The table path used
+/// to call `detect_column_bands` alone, so a page that carried *any* table
+/// lost the 3+-column projection and read a three-column report page row by
+/// row across all its columns. Between tables a region must prove that every
+/// column is prose ([`ColumnProof::EveryProseColumn`]): what the table scanner
+/// leaves there is often a field grid or a map's labels, which read correctly
+/// row by row.
+pub(crate) fn detect_reading_bands(lines: &[Vec<Span>]) -> Vec<ColumnBand> {
+    reading_bands_at(lines, 0, ColumnProof::EveryProseColumn)
+}
+
+fn reading_bands_at(lines: &[Vec<Span>], depth: usize, proof: ColumnProof) -> Vec<ColumnBand> {
     if depth >= MAX_SEGMENT_RECURSION_DEPTH {
-        return vec![lines.to_vec()];
+        return vec![ColumnBand::Full(lines.to_vec())];
     }
     // A 3+-column page whose narrow (~0.7em) gutters no single-gutter detector
     // can seed: `page_two_columns` needs one gutter across the whole page and
     // `detect_column_bands` splits a run at one gutter, leaving the remaining
     // columns of the split half welded. Recover every column at once by
     // vertical projection before the band pass.
-    if let Some(region) = multi_column_projection(lines) {
-        let mut streams = Vec::new();
+    if let Some(region) = multi_column_projection(lines, proof) {
+        let mut bands = Vec::new();
         if region.start > 0 {
-            streams.extend(read_order_segmented_at(&lines[..region.start], depth + 1));
+            bands.extend(reading_bands_at(&lines[..region.start], depth + 1, proof));
         }
-        streams.extend(region.columns);
+        bands.push(ColumnBand::Stacks(region.columns));
         if region.end + 1 < lines.len() {
-            streams.extend(read_order_segmented_at(&lines[region.end + 1..], depth + 1));
+            bands.extend(reading_bands_at(&lines[region.end + 1..], depth + 1, proof));
         }
-        return streams;
+        return bands;
     }
     // `page_two_columns` only recognizes a page that is two-column under ONE
     // consistent gutter for its entire height. Real business documents often
@@ -80,25 +111,5 @@ fn read_order_segmented_at(lines: &[Vec<Span>], depth: usize) -> Vec<Vec<Vec<Spa
     // one linear top-to-bottom stream, weaving unrelated columns together
     // line-by-line. `detect_column_bands` recovers each such block
     // independently instead of requiring one page-wide layout.
-    let bands = detect_column_bands(lines);
-    if bands.len() > 1
-        || matches!(
-            bands.first(),
-            Some(ColumnBand::Columns { .. } | ColumnBand::Stacks(_))
-        )
-    {
-        let mut streams = Vec::new();
-        for band in bands {
-            match band {
-                ColumnBand::Full(rows) => streams.push(rows),
-                ColumnBand::Columns { left, right } => {
-                    streams.push(left);
-                    streams.push(right);
-                }
-                ColumnBand::Stacks(columns) => streams.extend(columns),
-            }
-        }
-        return streams;
-    }
-    vec![lines.to_vec()]
+    detect_column_bands(lines)
 }

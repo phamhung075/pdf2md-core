@@ -6,6 +6,32 @@
 
 use super::*;
 
+/// Baseline drop, in em of the next line's type, past which the next line
+/// opens a new paragraph rather than continuing the previous one.
+const PARAGRAPH_GAP_EM: f64 = 2.0;
+
+/// Whether `line` starts a new paragraph after a line whose baseline is `py`.
+pub(crate) fn opens_paragraph(py: f64, line: &[Span]) -> bool {
+    line.first()
+        .map_or(false, |s| py - s.y > PARAGRAPH_GAP_EM * s.size.max(0.1))
+}
+
+/// Separator between two consecutive reading-order streams of one page.
+///
+/// A stream that continues *downward* from the previous one (a column under a
+/// running header or a full-width heading) is spaced by the same vertical-gap
+/// rule as two lines of one stream, so a header well above the column ends its
+/// own paragraph instead of being welded to the column's first line by the
+/// reflow. A stream that starts higher up (the right column after the left
+/// one) keeps the plain line break.
+pub(crate) fn stream_separator(prev: &[Vec<Span>], next: &[Vec<Span>]) -> &'static str {
+    let last_y = prev.iter().rev().find_map(|l| l.first().map(|s| s.y));
+    match (last_y, next.iter().find(|l| !l.is_empty())) {
+        (Some(py), Some(first)) if opens_paragraph(py, first) => "\n\n",
+        _ => "\n",
+    }
+}
+
 /// Render a `detect_column_bands` result into `out`. A single `Full` band
 /// (the common case: no column layout in this stretch of the page) renders
 /// byte-identically to walking the same lines one by one — `prev_line_y` and
@@ -36,7 +62,11 @@ pub(crate) fn push_band_lines(
                 if !out.is_empty() && !out.ends_with('\n') {
                     out.push('\n');
                 }
-                *prev_line_y = None;
+                // The left stream continues spatially from the block above, so
+                // it keeps `prev_line_y` (as a `Stacks` band's first column
+                // does): the vertical-gap rule then opens a paragraph before a
+                // left column that starts well below a running header or a
+                // heading, instead of letting the reflow weld the two lines.
                 *list_state = ListRunState::default();
                 list_state.begin_column(left);
                 for line in left {

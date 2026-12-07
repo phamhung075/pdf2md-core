@@ -366,9 +366,8 @@ pub(crate) fn push_line_with(
     if line.is_empty() {
         return;
     }
-    let size = line[0].size.max(0.1);
     if let Some(py) = *prev_line_y {
-        if py - line[0].y > 2.0 * size {
+        if opens_paragraph(py, line) {
             out.push('\n');
         }
     }
