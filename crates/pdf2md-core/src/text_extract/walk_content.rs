@@ -158,12 +158,17 @@ pub(super) fn walk_content(
         }
     }
 
+    // `/ActualText` marked content replaces the text of the shows it wraps.
+    let mut actual_text = ActualTextTracker::default();
+
     for op in ops {
         if budget.ops_left == 0 {
             budget.exhausted = true;
             break;
         }
         budget.ops_left -= 1;
+        actual_text.observe(doc, chain, op);
+        let show_start = out.len();
         match op.operator.as_str() {
             "q" => {
                 if gstate.len() < 64 {
@@ -444,6 +449,9 @@ pub(super) fn walk_content(
                 }
             }
             _ => {}
+        }
+        if matches!(op.operator.as_str(), "Tj" | "TJ" | "'" | "\"") {
+            actual_text.rewrite_tail(out, show_start);
         }
     }
 }

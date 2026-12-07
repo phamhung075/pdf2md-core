@@ -37,7 +37,7 @@ use lopdf::{Dictionary, Document, Object, ObjectId};
 use crate::layout::glyph_stream::{num, resolve_font_style, resolve_widths, push_span, Mtx, Span, Widths};
 use crate::layout::reading_order::DocBlock;
 use crate::models::CanvasTable;
-use crate::text_extract::{resolve_codec, Codec};
+use crate::text_extract::{resolve_codec, ActualTextTracker, Codec};
 
 /// The decoded text plus a device-space bounding box for one marked-content range.
 #[derive(Clone, Debug, Default)]
@@ -248,3 +248,5 @@ fn count_mcids(nodes: &[Node], map: &HashMap<usize, McidText>, resolved: &mut us
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod actual_text_tests;

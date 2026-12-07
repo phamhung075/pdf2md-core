@@ -37,7 +37,7 @@
     ///   H1 "Document Title", then a P made of two marked-content lines.
     /// The structure tree (H1 + P) is fully consistent with the content stream's
     /// `/MCID` ranges, so coverage should be ~100% and the reader must activate.
-    fn build_tagged_doc() -> (Document, ObjectId) {
+    pub(super) fn build_tagged_doc() -> (Document, ObjectId) {
         let mut doc = Document::with_version("1.7");
 
         let font_id = doc.new_object_id();

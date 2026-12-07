@@ -130,6 +130,8 @@ mod regression_tests_charts;
 #[cfg(test)]
 mod regression_tests_charts_guards;
 #[cfg(test)]
+mod regression_tests_actual_text;
+#[cfg(test)]
 mod glyph_counts_tests;
 #[cfg(test)]
 mod robustness_repro_fixtures;

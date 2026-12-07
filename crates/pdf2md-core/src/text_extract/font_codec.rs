@@ -98,6 +98,9 @@ pub(crate) fn resolve_codec(doc: &Document, font: &Dictionary) -> Option<Codec> 
     // Simple fonts: resolve the 8-bit /Encoding first (it also serves as the
     // fallback for a partial /ToUnicode CMap).
     let enc = font.get(b"Encoding").ok().and_then(|o| deref(doc, o));
+    // Only a declared `/Encoding` names the glyph each code selects; the
+    // WinAnsi guess below for an undeclared one says nothing about glyphs.
+    let declared_encoding = matches!(enc, Some(Object::Name(_)) | Some(Object::Dictionary(_)));
 
     let table = match enc {
         Some(Object::Name(n)) => base_table(n),
@@ -146,6 +149,11 @@ pub(crate) fn resolve_codec(doc: &Document, font: &Dictionary) -> Option<Codec> 
     let mut cm = font_to_unicode(doc, font);
     if let Some(cm) = cm.as_mut() {
         fix_control_space_codes(doc, font, &table, cm);
+        // A capital glyph mapped to the lowercase letter its lowercase
+        // partner also claims decodes by its glyph name (`case_collision`).
+        if declared_encoding {
+            fix_case_collisions(&table, cm);
+        }
     }
 
     if let Some(cm) = cm {

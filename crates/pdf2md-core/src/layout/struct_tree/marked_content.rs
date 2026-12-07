@@ -126,6 +126,24 @@ pub(super) fn emit_show(
     }
 }
 
+/// Marked-content tag of artifacts (pagination furniture, PDF 32000-1
+/// §14.8.2.2): never part of the enclosing structure element's content.
+const ARTIFACT_TAG: &[u8] = b"Artifact";
+
+/// The MCID a newly opened marked-content sequence collects into: its own
+/// `/MCID`, otherwise the enclosing sequence's (a nested `/Span` carrying only
+/// `/ActualText` still belongs to the paragraph around it), and none for an
+/// artifact. `-1` marks "no MCID".
+fn nested_mcid(doc: &Document, op: &lopdf::content::Operation, stack: &[i64]) -> i64 {
+    if let Some(m) = mcid_in_operands(doc, &op.operands) {
+        return m;
+    }
+    if op.operands.first().and_then(|o| o.as_name().ok()) == Some(ARTIFACT_TAG) {
+        return -1;
+    }
+    stack.last().copied().unwrap_or(-1)
+}
+
 /// Walk the page content stream, tracking the `/MCID` marked-content stack, and
 /// return the decoded text + bbox accumulating under each MCID.
 pub(super) fn extract_marked_content(doc: &Document, page_id: ObjectId) -> HashMap<usize, McidText> {
@@ -175,7 +193,12 @@ pub(super) fn extract_marked_content(doc: &Document, page_id: ObjectId) -> HashM
         stack.last().and_then(|&m| if m >= 0 { Some(m as usize) } else { None })
     };
 
+    // `/ActualText` marked content replaces the text of the glyphs it wraps.
+    let chain = crate::text_extract::resource_dicts(doc, page_id);
+    let mut actual_text = ActualTextTracker::default();
+
     for op in &content.operations {
+        actual_text.observe(doc, &chain, op);
         match op.operator.as_str() {
             "q" => ctm_stack.push(ctm),
             "Q" => {
@@ -238,9 +261,9 @@ pub(super) fn extract_marked_content(doc: &Document, page_id: ObjectId) -> HashM
                     tfs = sz;
                 }
             }
-            "BMC" => mcid_stack.push(-1),
-            "BDC" => {
-                mcid_stack.push(mcid_in_operands(doc, &op.operands).unwrap_or(-1));
+            "BMC" | "BDC" => {
+                let m = nested_mcid(doc, op, &mcid_stack);
+                mcid_stack.push(m);
             }
             "EMC" => {
                 mcid_stack.pop();
@@ -262,7 +285,7 @@ pub(super) fn extract_marked_content(doc: &Document, page_id: ObjectId) -> HashM
                 let eff = own_mcid.map(|m| m as usize).or_else(|| target(&mcid_stack));
                 emit_show(&fonts_info, cur_font, &op.operands, &tm, &ctm, tfs, hz, tc, tw, &mut |s: &Span| {
                     if let Some(m) = eff {
-                        map.entry(m).or_default().add_span(s);
+                        add_rewritten_span(&mut map, m, s, &mut actual_text);
                     }
                 });
             }
@@ -276,7 +299,7 @@ pub(super) fn extract_marked_content(doc: &Document, page_id: ObjectId) -> HashM
                 let eff = own_mcid.map(|m| m as usize).or_else(|| target(&mcid_stack));
                 emit_show(&fonts_info, cur_font, &op.operands, &tm, &ctm, tfs, hz, tc, tw, &mut |s: &Span| {
                     if let Some(m) = eff {
-                        map.entry(m).or_default().add_span(s);
+                        add_rewritten_span(&mut map, m, s, &mut actual_text);
                     }
                 });
             }
@@ -285,6 +308,16 @@ pub(super) fn extract_marked_content(doc: &Document, page_id: ObjectId) -> HashM
     }
 
     map
+}
+
+/// Add one decoded run to its MCID after `/ActualText` substitution: the open
+/// span's replacement for its first run, nothing for the runs after it.
+fn add_rewritten_span(map: &mut HashMap<usize, McidText>, mcid: usize, s: &Span, tracker: &mut ActualTextTracker) {
+    let mut run = s.clone();
+    if tracker.rewrite(&mut run.text) && run.text.is_empty() {
+        return;
+    }
+    map.entry(mcid).or_default().add_span(&run);
 }
 
 // ---------------------------------------------------------------------------

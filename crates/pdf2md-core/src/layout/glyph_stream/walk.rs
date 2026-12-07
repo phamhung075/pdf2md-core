@@ -135,6 +135,9 @@ pub(super) fn walk_glyphs(
     // White-outs painted over earlier text (see `occlusion`).
     let mut paint = PaintTracker::new(paint_state);
     let mut ink = InkTracker::default();
+    // `/ActualText` marked content replaces the text of the runs it wraps.
+    let mut actual_text = ActualTextTracker::default();
+    let mut actual_text_receiver: Option<usize> = None;
 
     for op in ops {
         if budget.ops_left == 0 {
@@ -144,6 +147,7 @@ pub(super) fn walk_glyphs(
         budget.ops_left -= 1;
         paint.observe(doc, chain, op, &ctm, spans.len());
         ink.observe(op, &ctm);
+        actual_text.observe(doc, chain, op);
         match op.operator.as_str() {
             "q" => ctm_stack.push(ctm),
             "Q" => {
@@ -236,6 +240,7 @@ pub(super) fn walk_glyphs(
                                 vertical_down_chars += n;
                             }
                         }
+                        apply_actual_text(&mut actual_text, &mut spans, before, &mut actual_text_receiver);
                         if spans.len() > before {
                             budget.spans_left -= 1;
                         }
@@ -283,6 +288,7 @@ pub(super) fn walk_glyphs(
                                         vertical_down_chars += n;
                                     }
                                 }
+                                apply_actual_text(&mut actual_text, &mut spans, before, &mut actual_text_receiver);
                                 if spans.len() > before {
                                     budget.spans_left -= 1;
                                 }

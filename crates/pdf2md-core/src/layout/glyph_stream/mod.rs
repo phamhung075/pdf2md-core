@@ -16,6 +16,8 @@ mod zones;
 use zones::*;
 mod walk;
 use walk::*;
+mod actual_text_span;
+use actual_text_span::apply_actual_text;
 mod signals;
 pub(crate) use signals::*;
 mod extract;
@@ -31,7 +33,9 @@ use std::collections::HashMap;
 use lopdf::content::{Content, Operation};
 use lopdf::{Dictionary, Document, Object, ObjectId};
 
-use crate::text_extract::{deref, get_name, parse_cmap, resolve_codec, CMapCodec, Codec, PageText};
+use crate::text_extract::{
+    deref, get_name, parse_cmap, resolve_codec, ActualTextTracker, CMapCodec, Codec, PageText,
+};
 use crate::layout::latex_math::render_math;
 use crate::layout::reading_order::{build_doc_blocks, page_two_columns, render_cluster, render_human_order};
 use crate::layout::tables::{find_gap_tables, find_tables, render_with_tables};
