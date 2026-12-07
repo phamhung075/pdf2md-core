@@ -330,6 +330,15 @@ pub fn extract_page_glyphs(
     } else {
         hits
     };
+    // A statistical table whose labels run out in dot leaders over many
+    // right-aligned value columns fuses each leader with its first value and
+    // leaves its short-code header rows ("Q1", "2025") outside the generic
+    // grid; rebuild that region from its own leader/column model.
+    let hits = if detect_tables {
+        crate::layout::tables::apply_leader_table_model(&lines, hits)
+    } else {
+        hits
+    };
     // A key/value summary box (short labels, each with an amount beside or below
     // it) is not a ruler grid and is not a ledger; detect it on whatever the
     // passes above did not already claim.

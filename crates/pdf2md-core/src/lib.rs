@@ -116,6 +116,12 @@ mod regression_tests_grid;
 #[cfg(test)]
 mod regression_tests_part6;
 #[cfg(test)]
+mod regression_tests_leader_grid;
+#[cfg(test)]
+mod regression_tests_part7;
+#[cfg(test)]
+mod regression_tests_part8;
+#[cfg(test)]
 mod glyph_counts_tests;
 #[cfg(test)]
 mod robustness_repro_fixtures;

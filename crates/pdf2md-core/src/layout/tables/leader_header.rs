@@ -1,0 +1,197 @@
+// Copyright (c) 2026 Dai Hung PHAM. All rights reserved.
+// SPDX-License-Identifier: BSL-1.1
+// Licensed under the Business Source License 1.1 (BSL-1.1).
+
+//! Header rows of a dot-leader statistical table.
+//!
+//! Above the value columns such a table carries one or two header lines: a
+//! row with one label per column ("Q1 Q2 Q3 Q4 ... 2025 2026 2027"), often
+//! under a row of group labels each centred over its group of columns
+//! ("2025", "2026", "Year"). Their labels are short codes and years, never the
+//! word-like labels the generic header attachment looks for, and they share
+//! no edge with the right-aligned values, so they were left above the table
+//! as loose lines.
+//!
+//! The group row follows the engine's colspan representation: each group
+//! label sits in the first column of its span and the covered columns stay
+//! empty, with the per-column row as the next table row.
+
+use super::header_rows::line_font_size;
+use super::leader_rows::{leader_run, ValueColumn};
+use super::rulers::{line_words, min_gutter_for, row_cells};
+use crate::layout::glyph_stream::Span;
+
+/// At most this many header lines sit above the table body.
+const MAX_HEADER_LINES: usize = 3;
+/// A header line sits at most this many em above the line below it (a blank
+/// row between the header and the body included).
+const MAX_HEADER_GAP_EM: f64 = 3.5;
+/// A header cell holds at most this many words.
+const MAX_HEADER_CELL_WORDS: usize = 4;
+/// A per-column header row labels at least this fraction of the columns.
+const MIN_COLUMN_ROW_FILL: f64 = 0.5;
+
+/// How one header line reads over the value columns.
+pub(super) enum HeaderKind {
+    /// One label per column (by column index).
+    Columns(Vec<(usize, String)>),
+    /// Group labels, each placed at the first column of its group.
+    Groups(Vec<(usize, String)>),
+}
+
+/// Column slot boundaries: halfway across each gutter between two columns.
+fn slot_bounds(cols: &[ValueColumn]) -> Vec<f64> {
+    cols.windows(2).map(|p| 0.5 * (p[0].x1 + p[1].x0)).collect()
+}
+
+/// The cells as one label per column: every cell lies inside a single
+/// column slot, no slot is labelled twice, and enough columns are labelled.
+fn as_column_row(cells: &[(f64, f64, String)], cols: &[ValueColumn]) -> Option<Vec<(usize, String)>> {
+    let bounds = slot_bounds(cols);
+    let mut out: Vec<(usize, String)> = Vec::new();
+    for (x0, x1, text) in cells {
+        let slot = bounds.iter().take_while(|&&b| 0.5 * (x0 + x1) >= b).count();
+        let lo = if slot == 0 { f64::NEG_INFINITY } else { bounds[slot - 1] };
+        let hi = bounds.get(slot).copied().unwrap_or(f64::INFINITY);
+        if *x0 < lo || *x1 > hi || out.iter().any(|(c, _)| *c == slot) {
+            return None;
+        }
+        out.push((slot, text.clone()));
+    }
+    let need = (MIN_COLUMN_ROW_FILL * cols.len() as f64).ceil() as usize;
+    (out.len() >= need).then_some(out)
+}
+
+/// First column of each group when the groups tile the columns left to
+/// right and each label is centred on its own group: every group ends at the
+/// column that best centres its span under its label, the last one at the last
+/// column, and every label lies within half a column pitch of its span's
+/// centre. `None` when the labels do not tile the columns that way.
+fn tiled_groups(centers: &[f64], cols: &[ValueColumn]) -> Option<Vec<usize>> {
+    let n = cols.len();
+    let pitch = (cols[n - 1].x1 - cols[0].x0) / n as f64;
+    let mut firsts = Vec::with_capacity(centers.len());
+    let mut s = 0usize;
+    for (g, &c) in centers.iter().enumerate() {
+        if s >= n {
+            return None;
+        }
+        let off = |e: usize| (0.5 * (cols[s].x0 + cols[e].x1) - c).abs();
+        let e = if g + 1 == centers.len() {
+            n - 1
+        } else {
+            (s..n).min_by(|&a, &b| off(a).partial_cmp(&off(b)).unwrap_or(std::cmp::Ordering::Equal))?
+        };
+        if off(e) > 0.5 * pitch {
+            return None;
+        }
+        firsts.push(s);
+        s = e + 1;
+    }
+    Some(firsts)
+}
+
+/// First column of each group when every column joins the group whose label
+/// centre is nearest its own; each label must get a column and lie within its
+/// group's extent.
+fn nearest_groups(centers: &[f64], cols: &[ValueColumn]) -> Option<Vec<usize>> {
+    let group_of: Vec<usize> = cols
+        .iter()
+        .map(|c| {
+            (0..centers.len())
+                .min_by(|&a, &b| {
+                    let (da, db) = ((centers[a] - c.center()).abs(), (centers[b] - c.center()).abs());
+                    da.partial_cmp(&db).unwrap_or(std::cmp::Ordering::Equal)
+                })
+                .unwrap_or(0)
+        })
+        .collect();
+    centers
+        .iter()
+        .enumerate()
+        .map(|(g, &c)| {
+            let members: Vec<usize> = (0..cols.len()).filter(|&k| group_of[k] == g).collect();
+            let (first, last) = (*members.first()?, *members.last()?);
+            (c >= cols[first].x0 && c <= cols[last].x1).then_some(first)
+        })
+        .collect()
+}
+
+/// The cells as group labels, each placed at the first column of its group:
+/// groups tiling the columns under centred labels when they do
+/// ([`tiled_groups`]), else nearest-centre groups ([`nearest_groups`]).
+fn as_group_row(cells: &[(f64, f64, String)], cols: &[ValueColumn]) -> Option<Vec<(usize, String)>> {
+    if cells.is_empty() || cells.len() >= cols.len() {
+        return None;
+    }
+    let centers: Vec<f64> = cells.iter().map(|(x0, x1, _)| 0.5 * (x0 + x1)).collect();
+    let firsts = tiled_groups(&centers, cols).or_else(|| nearest_groups(&centers, cols))?;
+    Some(firsts.into_iter().zip(cells.iter().map(|(_, _, t)| t.clone())).collect())
+}
+
+/// Read `line` as a header line over `cols`: label-column text (wholly left
+/// of the value area) and value-area cells. `None` when a cell straddles the
+/// value area's edge, carries a leader or is too long, or the value-area cells
+/// read neither as a per-column row nor as a group row.
+pub(super) fn header_line(line: &[Span], cols: &[ValueColumn]) -> Option<(String, HeaderKind)> {
+    let gutter = min_gutter_for(line_font_size(line));
+    let value_left = cols.first()?.x0 - gutter;
+    let mut label: Vec<String> = Vec::new();
+    let mut cells: Vec<(f64, f64, String)> = Vec::new();
+    for (x0, x1, text) in row_cells(&line_words(line), gutter) {
+        if leader_run(&text).is_some() || text.split_whitespace().count() > MAX_HEADER_CELL_WORDS {
+            return None;
+        }
+        if x1 < value_left {
+            label.push(text);
+        } else if x0 >= value_left {
+            cells.push((x0, x1, text));
+        } else {
+            return None;
+        }
+    }
+    if cells.is_empty() {
+        return None;
+    }
+    let kind = match as_column_row(&cells, cols) {
+        Some(row) => HeaderKind::Columns(row),
+        None => HeaderKind::Groups(as_group_row(&cells, cols)?),
+    };
+    Some((label.join(" "), kind))
+}
+
+/// The header lines directly above line `first`, top to bottom, as
+/// `(line index, row)` where a row holds the label column then one cell per
+/// value column. At most one per-column row, the lowest; group rows above it.
+pub(super) fn leader_header_rows(lines: &[Vec<Span>], first: usize, cols: &[ValueColumn]) -> Vec<(usize, Vec<String>)> {
+    let mut found: Vec<(usize, Vec<String>)> = Vec::new();
+    let mut seen_columns = false;
+    let mut below = first;
+    while found.len() < MAX_HEADER_LINES && below > 0 {
+        let j = below - 1;
+        let (Some(top), Some(next)) = (lines[j].first(), lines[below].first()) else { break };
+        let gap = top.y - next.y;
+        let size = line_font_size(&lines[j]).max(line_font_size(&lines[below]));
+        if !(gap > 0.0 && gap <= MAX_HEADER_GAP_EM * size) {
+            break;
+        }
+        let Some((label, kind)) = header_line(&lines[j], cols) else { break };
+        let placed = match kind {
+            HeaderKind::Columns(_) if seen_columns => break,
+            HeaderKind::Columns(p) => {
+                seen_columns = true;
+                p
+            }
+            HeaderKind::Groups(p) => p,
+        };
+        let mut row = vec![String::new(); cols.len() + 1];
+        row[0] = label;
+        for (c, text) in placed {
+            row[c + 1] = text;
+        }
+        found.push((j, row));
+        below = j;
+    }
+    found.reverse();
+    found
+}

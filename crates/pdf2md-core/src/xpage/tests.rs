@@ -217,3 +217,83 @@ fn a_single_page_is_unchanged() {
     let md = run(&pages);
     assert_eq!(count_table_headers(&md, "| A | B |"), 1);
 }
+
+/// Statistical reports print one captioned table per page, every one under
+/// the same period header. A caption naming a different table above the next
+/// page's first table starts a new table: its rows must not be appended to
+/// the previous page's table, at any column count.
+#[test]
+fn next_page_table_under_a_new_caption_is_not_merged() {
+    for header in ["| | 2025 | 2026 |", "| | Q1 | Q2 | Q3 | Q4 |"] {
+        let width = header.matches('|').count() - 1;
+        let sep = format!("|{}", " --- |".repeat(width));
+        let body = |v: &str| format!("| {v} |{}", " 1.0 |".repeat(width - 1));
+        for caption in ["### Table 3b. Supply (units)", "**Table 12. Prices**", "Table A-4. Stocks"] {
+            let pages = vec![
+                page(1, &format!("### Table 3a. Output (units)\n\n{header}\n{sep}\n{}\n\n(a) Note.\n", body("a1"))),
+                page(2, &format!("{caption}\n\n{header}\n{sep}\n{}\n", body("b1"))),
+            ];
+            let md = run(&pages);
+            assert_eq!(count_table_headers(&md, header), 2, "{caption}: {md}");
+            let caption_at = md.find(caption).expect("caption kept");
+            assert!(md.find("| b1 |").expect("row kept") > caption_at, "{caption}: row moved above its caption:\n{md}");
+        }
+    }
+}
+
+/// The same caption repeated on the next page (a table continued across the
+/// break) still merges, with or without a "(continued)" marker.
+#[test]
+fn next_page_table_under_its_repeated_caption_is_merged() {
+    for (first, second) in [
+        ("### Table 4. Balance (units)", "### Table 4. Balance (units)"),
+        ("### Table 4. Balance (units)", "### Table 4. Balance (units) (continued)"),
+    ] {
+        let pages = vec![
+            page(1, &format!("{first}\n\n| | Q1 | Q2 |\n| --- | --- | --- |\n| a1 | 1.0 | 2.0 |\n")),
+            page(2, &format!("{second}\n\n| | Q1 | Q2 |\n| --- | --- | --- |\n| b1 | 3.0 | 4.0 |\n")),
+        ];
+        let md = run(&pages);
+        assert_eq!(count_table_headers(&md, "| | Q1 | Q2 |"), 1, "{second}: {md}");
+    }
+}
+
+/// Continuation pages usually shorten the caption ("Table 4 (continued)",
+/// "Table 4—Continued") instead of repeating it in full; the table still
+/// continues. So does a table whose first page carried no caption, and one
+/// whose continuation page has a prose sentence naming the table above it.
+#[test]
+fn next_page_table_under_an_abbreviated_or_prose_caption_is_merged() {
+    for (first, second) in [
+        ("### Table 4. Balance (units)", "### Table 4 (continued)"),
+        ("### Table 4. Balance (units)", "### Table 4. (continued)"),
+        ("**Table 4. Balance**", "**Table 4—Continued**"),
+        ("**Table A-4: Balance**", "Table A-4, continued"),
+        ("Some intro text", "Table 4 (continued)"),
+        ("### Table 4. Balance (units)", "Table 4 shows the balance for later years, by quarter and by region."),
+    ] {
+        let pages = vec![
+            page(1, &format!("{first}\n\n| | Q1 | Q2 |\n| --- | --- | --- |\n| a1 | 1.0 | 2.0 |\n")),
+            page(2, &format!("{second}\n\n| | Q1 | Q2 |\n| --- | --- | --- |\n| b1 | 3.0 | 4.0 |\n")),
+        ];
+        let md = run(&pages);
+        assert_eq!(count_table_headers(&md, "| | Q1 | Q2 |"), 1, "{first} -> {second}: {md}");
+    }
+}
+
+/// Caption identifiers: abbreviated continuation forms name the same table;
+/// a sentence opening with "Table N" is not a caption.
+#[test]
+fn caption_identifiers_ignore_continuation_forms_and_prose() {
+    for (line, id) in [
+        ("### Table 3c. World Supply (units)", Some("3c")),
+        ("**Table 4—Continued**", Some("4")),
+        ("Table A-4: Stocks", Some("a-4")),
+        ("Table 4 (continued)", Some("4")),
+        ("Table 12", Some("12")),
+        ("Table 4 shows the balance.", None),
+        ("Table of contents", None),
+    ] {
+        assert_eq!(caption::caption_id(line).as_deref(), id, "{line}");
+    }
+}

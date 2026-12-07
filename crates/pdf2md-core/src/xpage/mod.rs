@@ -17,6 +17,10 @@
 //! extraction results (the geometry blocks and their page numbers) are not
 //! touched; only the emitted document text is rejoined.
 
+mod caption;
+
+use caption::{captions_differ, last_caption};
+
 /// One GFM table inside a page chunk.
 struct TableSpan {
     /// Index of the header line.
@@ -37,6 +41,9 @@ struct OpenTable {
     header: Vec<String>,
     /// Index, in `pages[page]`, of the open table's last body line.
     last_row: usize,
+    /// Identifier of the caption ("3a") printed above the open table on its
+    /// page, if any.
+    caption: Option<String>,
 }
 
 /// Join same-header tables across page boundaries into one table.
@@ -64,10 +71,15 @@ pub(crate) fn merge_continuation_tables(page_md: &mut [(u32, String)]) {
 
         // Merge only when the continuation carries at least one body row and
         // the two headers normalise equal (which implies equal column count).
+        // A caption above the next page's first table that names a different
+        // table than the open one's caption starts a new table, whatever its
+        // header (see [`caption`]).
+        let next_caption = last_caption(&pages[p][..first.start]);
         let merge_target = match open.as_ref() {
             Some(op)
                 if first.end >= first.start + TABLE_PREFIX_LINES
-                    && headers_equal(&op.header, &pages[p][first.start]) =>
+                    && headers_equal(&op.header, &pages[p][first.start])
+                    && !captions_differ(op.caption.as_ref(), next_caption.as_ref()) =>
             {
                 Some((op.page, op.last_row + 1))
             }
@@ -92,26 +104,31 @@ pub(crate) fn merge_continuation_tables(page_md: &mut [(u32, String)]) {
         // page leaves the merged table open so the chain can continue.
         let remaining = find_tables(&pages[p]);
         if merged {
-            if let Some(last) = remaining.last() {
-                open = Some(OpenTable {
-                    page: p,
-                    header: header_cells(&pages[p][last.start]),
-                    last_row: last.end,
-                });
+            if let Some(next) = last_open_table(p, &pages[p], &remaining) {
+                open = Some(next);
             }
         } else {
-            let last = tables.last().expect("checked non-empty above");
-            open = Some(OpenTable {
-                page: p,
-                header: header_cells(&pages[p][last.start]),
-                last_row: last.end,
-            });
+            open = last_open_table(p, &pages[p], &tables);
         }
     }
 
     for ((_, chunk), lines) in page_md.iter_mut().zip(pages) {
         *chunk = lines.join("\n");
     }
+}
+
+/// The last of `tables` on page `p` as the open table. Its caption is looked
+/// up only between the table before it and itself, so an earlier table's
+/// caption is never taken for an uncaptioned table's.
+fn last_open_table(p: usize, lines: &[String], tables: &[TableSpan]) -> Option<OpenTable> {
+    let last = tables.last()?;
+    let from = tables.len().checked_sub(2).map_or(0, |k| tables[k].end + 1);
+    Some(OpenTable {
+        page: p,
+        header: header_cells(&lines[last.start]),
+        last_row: last.end,
+        caption: last_caption(&lines[from..last.start]),
+    })
 }
 
 /// Every GFM table in a page's lines, in order.
