@@ -32,7 +32,7 @@ const MARKUP: [char; 4] = ['#', '*', '_', ' '];
 /// sentence such as "Table 4 shows ..." is not read as a caption. The caption
 /// word may follow a qualifier ("Appendix Table A."), and an identifier is a
 /// number or a single letter ("A").
-pub(super) fn caption_id(line: &str) -> Option<String> {
+pub(crate) fn caption_id(line: &str) -> Option<String> {
     let trimmed = line.trim();
     let styled = trimmed.starts_with('#') || trimmed.starts_with("**") || trimmed.starts_with("__");
     let t = trimmed.trim_matches(MARKUP).to_lowercase();

@@ -390,6 +390,15 @@ pub fn extract_page_glyphs(
     } else {
         hits
     };
+    // A row of `(1) (2) ... (n)` markers numbers the value columns exactly; the
+    // header band above it and the body below are rebuilt on those columns,
+    // replacing the fragments the passes above left (header band loose above
+    // the table, body split at a wrapped stub label).
+    let hits = if detect_tables {
+        crate::layout::tables::apply_column_number_model(&lines, hits)
+    } else {
+        hits
+    };
     // Footnote markers glued onto cell labels render as in prose (`word$^{1}$`)
     // when inline math is on.
     let hits = if detect_tables && detect_math {

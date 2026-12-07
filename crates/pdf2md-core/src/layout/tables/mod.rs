@@ -6,6 +6,8 @@
 
 pub mod bordered;
 pub mod borderless;
+mod column_numbers;
+mod column_numbers_cells;
 pub mod consolidation;
 pub mod footnote_marks;
 mod header_attach;
@@ -27,6 +29,7 @@ pub mod validation;
 
 pub use bordered::{extract_bordered_tables, extract_tables, recover_borderless_tables, recover_tables_with_grid};
 pub use borderless::extract_borderless_tables;
+pub use column_numbers::apply_column_number_model;
 pub use footnote_marks::mark_cell_footnotes;
 pub use header_attach::attach_header_rows;
 pub use header_grid::apply_header_grid_model;

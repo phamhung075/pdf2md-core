@@ -167,7 +167,11 @@ pub(super) fn furniture_block_line_key(line: &str) -> String {
 ///  * only a page's first/last `BLOCK_BAND` blocks are candidates, so repeated
 ///    body prose in the middle of a page is never touched;
 ///  * a page with too few blocks to have a real body (`<= 2 * BLOCK_BAND`) is
-///    skipped entirely, so a wholly-repeated sparse page keeps its content;
+///    skipped entirely, so a wholly-repeated sparse page keeps its content —
+///    unless one of its blocks is itself too large to be furniture (a page
+///    holding only a caption, one long table and its notes has a body), and
+///    then only the blocks above that large block and above any table
+///    caption are candidates;
 ///  * a candidate block must recur on at least `BLOCK_MIN_PAGES` distinct pages
 ///    under a key that normalizes whitespace/punctuation and masks only
 ///    page-number tokens, so a per-page amount, date, identifier or body value
@@ -226,6 +230,25 @@ pub(super) fn collapse_repeated_furniture_blocks(page_md: &mut [(u32, String)]) 
         })
     };
 
+    // The page's furniture bands as `(head, tail, full)`: blocks before `head`
+    // and from `tail` on are band blocks; on a `full` page the blocks between
+    // are body. A page with too few blocks to carry a body is content, not
+    // furniture (`None`) — unless one of its blocks is too large to be
+    // furniture (a caption, one long table and its notes): the blocks above
+    // that block may then still be a running header, nothing below it. A
+    // running header sits above the table's caption, so the caption (repeated
+    // word for word on a table's continuation pages) and anything under it
+    // stay content.
+    let bands = |blocks: &[String]| -> Option<(usize, usize, bool)> {
+        let n = blocks.len();
+        if n > 2 * BLOCK_BAND {
+            return Some((BLOCK_BAND, n - BLOCK_BAND, true));
+        }
+        let first_large = blocks.iter().position(|b| b.lines().count() > BLOCK_MAX_LINES || b.len() > BLOCK_MAX_CHARS)?;
+        let first_caption = blocks.iter().position(|b| b.lines().any(|l| crate::xpage::caption_id(l).is_some())).unwrap_or(n);
+        Some((first_large.min(first_caption).min(BLOCK_BAND), n, false))
+    };
+
     let key_of = |b: &str| -> String {
         b.lines()
             .map(furniture_block_line_key)
@@ -241,19 +264,17 @@ pub(super) fn collapse_repeated_furniture_blocks(page_md: &mut [(u32, String)]) 
     // body (a figure attribution under every chart) is content, not furniture.
     let mut body_count: HashMap<String, u32> = HashMap::new();
     for (i, blocks) in pages.iter().enumerate() {
-        // A page with too few blocks to carry a body is content, not furniture.
-        if blocks.len() <= 2 * BLOCK_BAND {
-            continue;
-        }
+        let Some((head, tail, full)) = bands(blocks) else { continue };
         let page = page_md[i].0;
-        let n = blocks.len();
         let mut seen_here: HashSet<String> = HashSet::new();
         for (bi, b) in blocks.iter().enumerate() {
             if !is_candidate(b) {
                 continue;
             }
-            if !(bi < BLOCK_BAND || bi + BLOCK_BAND >= n) {
-                *body_count.entry(key_of(b)).or_insert(0) += 1;
+            if bi >= head && bi < tail {
+                if full {
+                    *body_count.entry(key_of(b)).or_insert(0) += 1;
+                }
                 continue;
             }
             let key = key_of(b);
@@ -277,15 +298,13 @@ pub(super) fn collapse_repeated_furniture_blocks(page_md: &mut [(u32, String)]) 
 
     for (i, (page, chunk)) in page_md.iter_mut().enumerate() {
         let blocks = &pages[i];
-        if blocks.len() <= 2 * BLOCK_BAND {
-            continue;
-        }
+        let Some((head, tail, _)) = bands(blocks) else { continue };
         let n = blocks.len();
         let page_no = *page;
         let mut kept: Vec<&str> = Vec::with_capacity(n);
         let (mut dropped_any, mut dropped_first, mut dropped_last) = (false, false, false);
         for (bi, b) in blocks.iter().enumerate() {
-            let in_band = bi < BLOCK_BAND || bi + BLOCK_BAND >= n;
+            let in_band = bi < head || bi >= tail;
             let drop = in_band && is_candidate(b) && {
                 let key = key_of(b);
                 repeated.contains(&key)

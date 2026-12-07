@@ -20,6 +20,7 @@
 mod caption;
 
 use caption::{captions_differ, last_caption};
+pub(crate) use caption::caption_id;
 
 /// One GFM table inside a page chunk.
 struct TableSpan {
