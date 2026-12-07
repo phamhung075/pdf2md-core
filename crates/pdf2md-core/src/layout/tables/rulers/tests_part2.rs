@@ -207,13 +207,14 @@ use super::tests_common::*;
         }
     }
 
-    /// A sign drawn as its own run before the line's final amount must fold
+    /// A sign drawn as its own run (here 33 pt, the real payslip shape) before
+    /// the line's final amount must fold
     /// onto it, so the deduction keeps its sign instead of splitting into a
     /// lone "-" cell and a separate "93" cell.
     #[test]
     fn merge_sign_tokens_joins_trailing_signed_amount() {
         let words = vec![wt("revenu", 0.0, 30.0), wt("-", 50.0, 53.0), wt("93", 86.0, 100.0)];
-        let out = merge_sign_tokens(words);
+        let out = merge_sign_tokens(words, 10.0);
         assert_eq!(out.len(), 2, "sign was not folded: {out:?}");
         assert_eq!(out[1].text, "-93");
     }
@@ -229,7 +230,7 @@ use super::tests_common::*;
             wt("3477", 60.0, 80.0),
             wt("(service", 82.0, 120.0),
         ];
-        let out = merge_sign_tokens(words);
+        let out = merge_sign_tokens(words, 10.0);
         assert!(out.iter().any(|w| w.text == "-"), "inline hyphen was folded: {out:?}");
         assert!(out.iter().any(|w| w.text == "3477"));
     }

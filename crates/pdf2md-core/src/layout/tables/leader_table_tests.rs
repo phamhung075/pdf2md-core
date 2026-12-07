@@ -93,3 +93,38 @@ fn dense_rebuild_that_keeps_generic_rows_replaces_the_generic_table() {
     assert_eq!(out[0].rows[0].len(), COLUMNS + 1, "label column plus one cell per value column");
     assert_eq!(out[0].rows[0][0], "Row 0");
 }
+
+/// Right alignment edge of the first value column of a leader table.
+const FIRST_VALUE_RIGHT: f64 = 150.0;
+
+/// A leader row: label, a dot leader up to the first column, then `values`
+/// right-aligned one per value column.
+fn leader_line(label: &str, values: &[&str], y: f64) -> Vec<Span> {
+    let mut line = vec![span(label, LABEL_X, y), span("..........", LABEL_X + 50.0, y)];
+    for (k, v) in values.iter().enumerate() {
+        let right = FIRST_VALUE_RIGHT + k as f64 * COLUMN_PITCH;
+        line.push(span(v, right - GLYPH_EM * SIZE * v.chars().count() as f64, y));
+    }
+    line
+}
+
+/// A `-` placeholder cell just left of the row's last value is a cell of its
+/// own: the value keeps its sign, and the leader model reads the whole table
+/// (the dash fused into "-503.9" bridged two columns and failed it).
+#[test]
+fn placeholder_dash_before_last_value_keeps_both_cells() {
+    let rows: [(&str, [&str; 6]); 4] = [
+        ("Winter", ["754.0", "801.2", "-", "447.3", "150.7", "422.2"]),
+        ("Yellow", ["73.2", "889.4", "665.3", "626.8", "280.8", "660.2"]),
+        ("Budget", ["950.6", "356.1", "887.9", "95.4", "-", "503.9"]),
+        ("Region", ["91.8", "345.7", "919.9", "588.6", "458.4", "630.1"]),
+    ];
+    let lines: Vec<Vec<Span>> = rows.iter().enumerate().map(|(i, (l, v))| leader_line(l, v, y_of(i))).collect();
+    let out = apply_leader_table_model(&lines, Vec::new());
+    assert_eq!(out.len(), 1, "one leader table: {out:?}");
+    for (row, (label, values)) in out[0].rows.iter().zip(rows.iter()) {
+        let mut expected = vec![label.to_string()];
+        expected.extend(values.iter().map(|v| v.to_string()));
+        assert_eq!(row, &expected);
+    }
+}

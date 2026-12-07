@@ -105,7 +105,25 @@ pub fn line_words(line: &[Span]) -> Vec<WordTok> {
         last_end = sp.x + sp.advance;
     }
     flush(&mut out, &mut text, &mut x0, last_end);
-    merge_value_symbol_tokens(merge_sign_tokens(out))
+    let size = line.iter().map(|sp| sp.size).fold(0.0, f64::max);
+    merge_value_symbol_tokens(merge_sign_tokens(out, size))
+}
+
+/// Glyphs a producer may draw as a lone sign run before a value: hyphen-minus,
+/// minus sign, en dash (a typographic minus) and plus.
+const SIGN_GLYPHS: [&str; 4] = ["-", "\u{2212}", "\u{2013}", "+"];
+/// A dash at most this many em after the token before it is a separator
+/// ("10 - 12", "2023 – 2024", "Outlook – 2025"): a word space, never the gap
+/// between two value columns, so the dash belongs to the run on its left.
+const MAX_RANGE_GAP_EM: f64 = 0.6;
+/// After a value, a sign run sits at most this many em left of its digits.
+/// Real signs measured on the corpus sit within 0.1 em; placeholder dashes in
+/// their own column sit 2 em or more away. A right-aligned dash before a wide
+/// right-aligned value can come within a gutter, so the gutter is too loose.
+const MAX_SIGN_GAP_AFTER_VALUE_EM: f64 = 0.5;
+
+fn ends_in_digit(text: &str) -> bool {
+    text.chars().last().is_some_and(|c| c.is_ascii_digit())
 }
 
 /// Fold a lone sign glyph back onto the number it prefixes ("-" + "93" →
@@ -119,21 +137,34 @@ pub fn line_words(line: &[Span]) -> Vec<WordTok> {
 /// Only a token that is *exactly* a sign and is immediately followed by the
 /// line's final token is joined. That is the shape of a right-aligned signed
 /// amount at the end of a row; an inline separator inside a longer run
-/// ("022 735 - 3477 (service …)") is left untouched, as is a standalone dash
-/// cell or a text bullet.
-pub(super) fn merge_sign_tokens(words: Vec<WordTok>) -> Vec<WordTok> {
+/// ("022 735 - 3477 (service …)") is left untouched, as is a text bullet.
+///
+/// A dash too far before the digits (at font size `size`) is a missing-value
+/// placeholder in a column of its own ("95.4  -  503.9"), never a sign: joining
+/// it would print a negative that does not exist and bridge two columns. After
+/// a value the sign must sit within `MAX_SIGN_GAP_AFTER_VALUE_EM`. After a
+/// label or at the line start (the payslip deduction shape "revenu  -  93",
+/// where real payslips draw the sign in its own column far left of the
+/// amount) the distance is not limited: that shape was verified on real
+/// payslips (e0e1cdf) and a lone dash there cannot be told from a sign on one
+/// line. A dash a word space after the previous token is a separator
+/// ("10 - 12", "Outlook – 2025"), not a sign either.
+pub(super) fn merge_sign_tokens(words: Vec<WordTok>, size: f64) -> Vec<WordTok> {
+    let range_gap = MAX_RANGE_GAP_EM * size;
+    let value_sign_gap = MAX_SIGN_GAP_AFTER_VALUE_EM * size;
     let last = words.len().saturating_sub(1);
     let mut out: Vec<WordTok> = Vec::with_capacity(words.len());
     for (i, w) in words.into_iter().enumerate() {
-        if let Some(prev) = out.last_mut() {
-            let prev_is_sign = matches!(prev.text.as_str(), "-" | "−" | "+");
-            let starts_digit = w
-                .text
-                .chars()
-                .next()
-                .map(|c| c.is_ascii_digit())
-                .unwrap_or(false);
-            if i == last && prev_is_sign && starts_digit {
+        let n = out.len();
+        if let Some(prev) = out.last() {
+            let prev_is_sign = SIGN_GLYPHS.contains(&prev.text.as_str());
+            let starts_digit = w.text.chars().next().is_some_and(|c| c.is_ascii_digit());
+            let before = n.checked_sub(2).map(|j| &out[j]);
+            let after_value = before.is_some_and(|b| ends_in_digit(&b.text));
+            let attached = !after_value || w.x0 - prev.x1 <= value_sign_gap;
+            let range = before.is_some_and(|b| prev.x0 - b.x1 <= range_gap);
+            if i == last && prev_is_sign && starts_digit && attached && !range {
+                let prev = out.last_mut().expect("checked above");
                 prev.text.push_str(&w.text);
                 prev.x1 = prev.x1.max(w.x1);
                 continue;

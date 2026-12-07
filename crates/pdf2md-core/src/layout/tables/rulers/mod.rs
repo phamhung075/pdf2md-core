@@ -59,3 +59,5 @@ mod tests_common;
 mod tests_part2;
 #[cfg(test)]
 mod prose_veto_tests;
+#[cfg(test)]
+mod sign_tokens_tests;
