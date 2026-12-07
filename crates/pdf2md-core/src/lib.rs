@@ -139,3 +139,7 @@ mod regression_tests_rule_band_guards;
 mod glyph_counts_tests;
 #[cfg(test)]
 mod robustness_repro_fixtures;
+#[cfg(test)]
+mod text_gstate_fixture;
+#[cfg(test)]
+mod regression_tests_text_gstate;

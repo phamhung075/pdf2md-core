@@ -182,6 +182,9 @@ fn walk_ops(
     budget: &mut WalkerBudget,
 ) {
     let mut cur: Option<usize> = None;
+    // The font is a graphics-state parameter: `q` saves it and `Q` restores it
+    // (PDF 32000-1 §8.4.1), so a code is counted under the font in effect.
+    let mut font_stack: Vec<Option<usize>> = Vec::new();
     for op in ops {
         if budget.ops_left == 0 {
             budget.exhausted = true;
@@ -189,6 +192,12 @@ fn walk_ops(
         }
         budget.ops_left -= 1;
         match op.operator.as_str() {
+            "q" => font_stack.push(cur),
+            "Q" => {
+                if let Some(f) = font_stack.pop() {
+                    cur = f;
+                }
+            }
             "Tf" => {
                 let name = op.operands.first().and_then(|o| o.as_name().ok());
                 cur = name.and_then(|nm| table.iter().position(|f| f.name == nm));

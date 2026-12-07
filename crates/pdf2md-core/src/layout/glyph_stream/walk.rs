@@ -106,7 +106,8 @@ pub(super) fn walk_glyphs(
     let fonts_info: Vec<GlyphFontInfo> = font_cache.get(&font_key).cloned().unwrap_or_default();
 
     let mut ctm = init_ctm;
-    let mut ctm_stack: Vec<Mtx> = Vec::new();
+    // `q` saves the CTM and the text state together; `Q` restores both.
+    let mut ctm_stack: Vec<(Mtx, TextGState)> = Vec::new();
     let mut tlm = Mtx::ID;
     let mut tm = Mtx::ID;
     let mut tfs = 0.0f64;
@@ -149,10 +150,15 @@ pub(super) fn walk_glyphs(
         ink.observe(op, &ctm);
         actual_text.observe(doc, chain, op);
         match op.operator.as_str() {
-            "q" => ctm_stack.push(ctm),
+            "q" => ctm_stack.push((
+                ctm,
+                TextGState { font: cur_font, size: tfs, char_spacing: tc, word_spacing: tw, horiz_scale: tz, leading },
+            )),
             "Q" => {
-                if let Some(m) = ctm_stack.pop() {
+                if let Some((m, ts)) = ctm_stack.pop() {
                     ctm = m;
+                    (cur_font, tfs, tc, tw, tz, leading) =
+                        (ts.font, ts.size, ts.char_spacing, ts.word_spacing, ts.horiz_scale, ts.leading);
                 }
             }
             "cm" => {

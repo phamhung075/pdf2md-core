@@ -164,3 +164,28 @@ use super::tests_common::*;
             "the stamp must still be reported as a margin block"
         );
     }
+
+/// A same-text span one full advance after its twin is the next glyph (the
+/// second `l` of "ll" drawn per glyph), even when small text puts that advance
+/// inside the overstrike tolerance. A copy shifted by a sliver still folds.
+#[test]
+fn next_identical_glyph_one_advance_on_is_not_an_overstrike() {
+    let glyph = |x: f64| Span {
+        text: "l".into(),
+        x,
+        y: 200.0,
+        size: 6.6,
+        advance: 1.465,
+        word_advance: 1.465,
+        is_bold: false,
+        is_italic: false,
+        is_underline: false,
+        is_vertical: false,
+    };
+    let doubled = build_lines(&[glyph(100.0), glyph(101.32)]);
+    assert_eq!(doubled.iter().map(|l| l.len()).sum::<usize>(), 2, "doubled letter folded");
+    assert!(doubled.iter().flatten().all(|s| !s.is_bold), "phantom bold on a doubled letter");
+    let overstruck = build_lines(&[glyph(100.0), glyph(100.25)]);
+    assert_eq!(overstruck.iter().map(|l| l.len()).sum::<usize>(), 1, "overstrike must fold");
+    assert!(overstruck[0][0].is_bold);
+}

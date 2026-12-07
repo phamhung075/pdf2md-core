@@ -179,7 +179,8 @@ pub(super) fn extract_marked_content(doc: &Document, page_id: ObjectId) -> HashM
 
     let mut mcid_stack: Vec<i64> = Vec::new();
     let mut ctm = Mtx::ID;
-    let mut ctm_stack: Vec<Mtx> = Vec::new();
+    // `q` saves the CTM and the text state together; `Q` restores both.
+    let mut ctm_stack: Vec<(Mtx, TextGState)> = Vec::new();
     let mut tlm = Mtx::ID;
     let mut tm = Mtx::ID;
     let mut tfs = 0.0f64;
@@ -200,10 +201,15 @@ pub(super) fn extract_marked_content(doc: &Document, page_id: ObjectId) -> HashM
     for op in &content.operations {
         actual_text.observe(doc, &chain, op);
         match op.operator.as_str() {
-            "q" => ctm_stack.push(ctm),
+            "q" => ctm_stack.push((
+                ctm,
+                TextGState { font: cur_font, size: tfs, char_spacing: tc, word_spacing: tw, horiz_scale: hz, leading },
+            )),
             "Q" => {
-                if let Some(m) = ctm_stack.pop() {
+                if let Some((m, ts)) = ctm_stack.pop() {
                     ctm = m;
+                    (cur_font, tfs, tc, tw, hz, leading) =
+                        (ts.font, ts.size, ts.char_spacing, ts.word_spacing, ts.horiz_scale, ts.leading);
                 }
             }
             "cm" => {

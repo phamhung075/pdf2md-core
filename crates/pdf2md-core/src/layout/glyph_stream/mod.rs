@@ -6,6 +6,8 @@
 
 mod matrix;
 pub(crate) use matrix::*;
+mod text_gstate;
+pub(crate) use text_gstate::TextGState;
 mod widths;
 pub(crate) use widths::*;
 mod fonts;

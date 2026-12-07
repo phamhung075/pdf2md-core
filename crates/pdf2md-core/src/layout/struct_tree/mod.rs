@@ -34,7 +34,7 @@ use std::collections::HashMap;
 
 use lopdf::{Dictionary, Document, Object, ObjectId};
 
-use crate::layout::glyph_stream::{num, resolve_font_style, resolve_widths, push_span, Mtx, Span, Widths};
+use crate::layout::glyph_stream::{num, resolve_font_style, resolve_widths, push_span, Mtx, Span, TextGState, Widths};
 use crate::layout::reading_order::DocBlock;
 use crate::models::CanvasTable;
 use crate::text_extract::{resolve_codec, ActualTextTracker, Codec};
@@ -250,3 +250,5 @@ fn count_mcids(nodes: &[Node], map: &HashMap<usize, McidText>, resolved: &mut us
 mod tests;
 #[cfg(test)]
 mod actual_text_tests;
+#[cfg(test)]
+mod text_gstate_tests;
