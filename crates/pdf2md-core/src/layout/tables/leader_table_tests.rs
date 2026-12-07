@@ -1,0 +1,95 @@
+// Copyright (c) 2026 Dai Hung PHAM. All rights reserved.
+// SPDX-License-Identifier: BSL-1.1
+// Licensed under the Business Source License 1.1 (BSL-1.1).
+
+//! Unit tests for the dense-table coverage guard of the dot-leader model.
+//! Synthetic text only.
+
+use super::*;
+
+/// Font size of every synthetic line.
+const SIZE: f64 = 8.0;
+/// Glyph advance in em.
+const GLYPH_EM: f64 = 0.5;
+/// Left edge of the label column.
+const LABEL_X: f64 = 30.0;
+/// Left edge of the first value column.
+const FIRST_VALUE_X: f64 = 120.0;
+/// Start-to-start distance of two value columns.
+const COLUMN_PITCH: f64 = 30.0;
+/// Number of value columns of a dense row.
+const COLUMNS: usize = 6;
+/// Baseline of the first line.
+const TOP_Y: f64 = 700.0;
+/// Distance between two baselines.
+const LINE_PITCH: f64 = 12.0;
+
+fn span(text: &str, x: f64, y: f64) -> Span {
+    let advance = GLYPH_EM * SIZE * text.chars().count() as f64;
+    Span {
+        text: text.to_string(),
+        x,
+        y,
+        size: SIZE,
+        advance,
+        word_advance: advance,
+        is_bold: false,
+        is_italic: false,
+        is_underline: false,
+        is_vertical: false,
+    }
+}
+
+/// A dense row: a label and one value in every value column.
+fn dense_line(label: &str, y: f64) -> Vec<Span> {
+    let mut line = vec![span(label, LABEL_X, y)];
+    line.extend((0..COLUMNS).map(|k| span("12.5", FIRST_VALUE_X + k as f64 * COLUMN_PITCH, y)));
+    line
+}
+
+/// A data row whose two values both fall in the first value column, so it
+/// fits no dense column model.
+fn misfit_line(y: f64) -> Vec<Span> {
+    vec![span("Row misfit", LABEL_X, y), span("1.0", FIRST_VALUE_X, y), span("2.0", FIRST_VALUE_X + 16.0, y)]
+}
+
+fn y_of(i: usize) -> f64 {
+    TOP_Y - i as f64 * LINE_PITCH
+}
+
+/// Four dense rows, a row that fits no column, then two more dense rows: a
+/// dense rebuild can hold only the first four.
+fn page_lines() -> Vec<Vec<Span>> {
+    (0..7)
+        .map(|i| match i {
+            4 => misfit_line(y_of(i)),
+            _ => dense_line(&format!("Row {i}"), y_of(i)),
+        })
+        .collect()
+}
+
+fn hit(start: usize, end: usize) -> TableHit {
+    TableHit { start, end, rows: vec![vec!["generic".to_string()]; end - start + 1], bbox: BoundingBox::new(0.0, 0.0, 1.0, 1.0) }
+}
+
+/// A generic table that already holds every row is kept when the dense
+/// rebuild would leave some of its data rows outside any table.
+#[test]
+fn dense_rebuild_that_drops_generic_rows_keeps_the_generic_table() {
+    let out = apply_leader_table_model(&page_lines(), vec![hit(0, 6)]);
+    let spans: Vec<(usize, usize)> = out.iter().map(|h| (h.start, h.end)).collect();
+    assert_eq!(spans, [(0, 6)], "the generic table over every row must be kept");
+    assert_eq!(out[0].rows[0], ["generic"]);
+}
+
+/// The guard does not block a dense rebuild that keeps every data row of the
+/// generic table it replaces.
+#[test]
+fn dense_rebuild_that_keeps_generic_rows_replaces_the_generic_table() {
+    let out = apply_leader_table_model(&page_lines(), vec![hit(0, 3)]);
+    let spans: Vec<(usize, usize)> = out.iter().map(|h| (h.start, h.end)).collect();
+    assert_eq!(spans, [(0, 3)]);
+    assert_eq!(out[0].rows.len(), 4);
+    assert_eq!(out[0].rows[0].len(), COLUMNS + 1, "label column plus one cell per value column");
+    assert_eq!(out[0].rows[0][0], "Row 0");
+}

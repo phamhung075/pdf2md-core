@@ -98,7 +98,7 @@ fn leader_followed_by_text_is_not_a_row() {
 #[test]
 fn value_columns_merge_overlapping_extents_and_assign_in_place() {
     let tok = |text: &str, x0: f64, x1: f64| WordTok { text: text.into(), x0, x1 };
-    let row = |values: Vec<WordTok>| LeaderRow { label: "x".into(), label_x0: 0.0, label_x1: 10.0, leader: true, words: values.len() + 1, values };
+    let row = |values: Vec<WordTok>| LeaderRow { label: "x".into(), label_x0: 0.0, label_x1: 10.0, leader: true, words: values.len() + 1, values, fills: 0, number: None };
     let rows = [
         row(vec![tok("103.58", 199.4, 214.6), tok("105.19", 221.9, 237.1)]),
         row(vec![tok("1.38", 204.9, 214.5), tok("-", 234.0, 235.7)]),
@@ -144,4 +144,78 @@ fn value_fused_into_a_leader_keeps_its_start() {
         let true_x0 = x0 + leader_w;
         assert!((tail.x0 - true_x0).abs() < 0.1 * value_w, "{value}: start {} vs {true_x0}", tail.x0);
     }
+}
+
+/// A row whose value cells hold dotted placeholders: the first run of dots is
+/// the leader, every later one an empty cell, never a reason to reject the row.
+#[test]
+fn dotted_placeholder_cells_are_empty_values() {
+    for (size, cells) in [(6.5, 5usize), (9.0, 3)] {
+        let mut spans = vec![span_at("14", 40.0, size, 0.5), span_at("Change in stock", 40.0 + 3.0 * size, size, 0.5)];
+        let first = 40.0 + 14.0 * size;
+        for c in 0..cells {
+            spans.push(span_at("........", first + c as f64 * 4.0 * size, size, 0.278));
+        }
+        spans.push(span_at("14", first + cells as f64 * 4.0 * size, size, 0.5));
+        let row = parse_leader_row(&spans).expect("a placeholder row is a row");
+        assert!(row.leader);
+        assert_eq!(row.fills, cells - 1, "the first run is the leader");
+        assert_eq!(row.values.iter().map(|v| v.text.as_str()).collect::<Vec<_>>(), ["14"]);
+        assert_eq!(row.label, "14 Change in stock");
+    }
+}
+
+/// A short integer set off from the label by more than a word space is the
+/// row's line number; a number followed by a plain word space is label text.
+#[test]
+fn leading_line_number_needs_a_gap_wider_than_a_word_space() {
+    for size in [6.0, 6.5, 10.0] {
+        let number = |gap_em: f64| {
+            let no = span_at("12", 40.0, size, 0.5);
+            let label = span_at("Durable items", 40.0 + no.advance + gap_em * size, size, 0.5);
+            let v = span_at("3.5", 300.0, size, 0.5);
+            parse_leader_row(&[no, label, v]).expect("row").number
+        };
+        let n = number(1.0).expect("line number set off by one em");
+        assert_eq!(n.text, "12");
+        assert!(n.rest_x0 > n.center);
+        assert!(number(0.25).is_none(), "a word space keeps the number in the label");
+    }
+    let year = [span_at("20231", 40.0, 8.0, 0.5), span_at("Total", 80.0, 8.0, 0.5), span_at("1.0", 300.0, 8.0, 0.5)];
+    assert!(parse_leader_row(&year).expect("row").number.is_none(), "five digits is not a line number");
+}
+
+/// Dotted placeholders after a row's last values (cells with no figure) are
+/// empty cells: the values before them stay values, never label text.
+#[test]
+fn dotted_placeholders_after_values_are_not_a_leader() {
+    for size in [6.5, 8.0] {
+        let mut spans = vec![span_at("9", 40.0, size, 0.5), span_at("Less: transfers", 40.0 + 3.0 * size, size, 0.5)];
+        let first = 40.0 + 14.0 * size;
+        for (c, v) in ["22.1", "-46.6"].iter().enumerate() {
+            spans.push(span_at(v, first + c as f64 * 4.0 * size, size, 0.5));
+        }
+        for c in 2..5 {
+            spans.push(span_at("........", first + c as f64 * 4.0 * size, size, 0.278));
+        }
+        spans.push(span_at("9", first + 5.0 * 4.0 * size, size, 0.5));
+        let row = parse_leader_row(&spans).expect("row");
+        assert!(!row.leader, "a fill after a value is not a leader: {row:?} {:?}", line_words(&spans));
+        assert_eq!(row.fills, 3);
+        assert_eq!(row.label, "9 Less: transfers");
+        assert_eq!(row.values.iter().map(|v| v.text.as_str()).collect::<Vec<_>>(), ["22.1", "-46.6", "9"]);
+    }
+}
+
+/// A raised footnote mark (or mark list) left on a line of its own is a mark
+/// line; ordinary row text, or a mark set at row size, is not.
+#[test]
+fn mark_lines_are_small_short_footnote_marks() {
+    let row = 8.0;
+    for mark in ["2", "2,3", "a", "*"] {
+        assert!(is_mark_line(&[span_at(mark, 100.0, 5.0, 0.5)], row), "{mark:?}");
+    }
+    assert!(!is_mark_line(&[span_at("2", 100.0, 8.0, 0.5)], row), "row-size digit");
+    assert!(!is_mark_line(&[span_at("Total", 100.0, 5.0, 0.5)], row), "a word");
+    assert!(!is_mark_line(&[span_at("(a)-b", 100.0, 5.0, 0.5)], row), "punctuation");
 }

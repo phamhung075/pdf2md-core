@@ -153,7 +153,7 @@ impl CanvasTable {
     /// the existing cell-count contract for headerless numeric grids is
     /// unchanged.
     pub(crate) fn first_row_is_header(rows: &[Vec<String>]) -> bool {
-        if rows.len() < 2 {
+        if rows.len() < 2 || year_header::first_row_labels_years(rows) {
             return true;
         }
         let num_cols = rows.iter().map(|r| r.len()).max().unwrap_or(0);
@@ -410,93 +410,9 @@ fn is_false(b: &bool) -> bool {
     !*b
 }
 
+#[path = "models_year_header.rs"]
+pub(crate) mod year_header;
+
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn table(rows: Vec<Vec<&str>>) -> CanvasTable {
-        CanvasTable::new(
-            rows.into_iter()
-                .map(|r| r.into_iter().map(|s| s.to_string()).collect())
-                .collect(),
-            BoundingBox::new(0.0, 0.0, 0.0, 0.0),
-        )
-    }
-
-    /// Invoice totals block: every row is a label/value pair, so row 0 is data,
-    /// not a header. Regression for the `Total HT` row being swallowed by the
-    /// synthesized GFM header.
-    #[test]
-    fn headerless_label_value_grid_keeps_first_row_as_data() {
-        let t = table(vec![
-            vec!["Total HT", "1250,00 €"],
-            vec!["Total TVA", "0,00 €"],
-            vec!["Total TTC", "1250,00 €"],
-        ]);
-        let md = t.to_markdown();
-        let first = md.lines().next().unwrap();
-        assert!(
-            first.chars().all(|c| c == '|' || c == ' '),
-            "expected an empty header, got {first:?} in\n{md}"
-        );
-        assert!(md.contains("| Total HT | 1250,00 € |"), "Totals row lost:\n{md}");
-        assert!(md.contains("| Total TVA | 0,00 € |"), "{md}");
-        assert!(md.contains("| Total TTC | 1250,00 € |"), "{md}");
-    }
-
-    /// A conventional header (no value cell in row 0) is still emitted as the
-    /// header, so ordinary tables are untouched.
-    #[test]
-    fn real_header_row_is_preserved() {
-        let t = table(vec![
-            vec!["Désignation", "Qté", "PU HT", "TVA", "Total HT"],
-            vec!["Prestation de conseil", "1", "800,00 €", "-", "800,00 €"],
-        ]);
-        let md = t.to_markdown();
-        assert!(
-            md.starts_with("| Désignation | Qté | PU HT | TVA | Total HT |\n"),
-            "{md}"
-        );
-    }
-
-    /// All-numeric first rows keep the existing row-0-as-header contract that
-    /// the structural benchmark's `table_borderless_numbers` scores against.
-    #[test]
-    fn all_numeric_first_row_keeps_header_contract() {
-        let t = table(vec![
-            vec!["1200.00", "45.50", "7.20"],
-            vec!["443.10", "12.00", "9.90"],
-        ]);
-        let md = t.to_markdown();
-        assert!(md.starts_with("| 1200.00 | 45.50 | 7.20 |\n"), "{md}");
-    }
-
-    /// `budget_exhausted` is an additive JSON field: omitted when false so an
-    /// ordinary conversion's JSON is unchanged, present when true.
-    #[test]
-    fn budget_exhausted_is_serialised_only_when_true() {
-        let mut r = ConversionResult {
-            markdown: String::new(),
-            total_pages: 1,
-            total_words: 0,
-            pages_below_word_floor: 0,
-            tables_detected: 0,
-            undecodable_glyphs: 0,
-            decoded_glyphs: 0,
-            duration_us: 0,
-            budget_exhausted: false,
-            media: Vec::new(),
-            blocks: Vec::new(),
-            needs_vision_rescue: false,
-            rescue_reason: None,
-        };
-        let v = serde_json::to_value(&r).expect("serialise");
-        assert!(
-            v.get("budget_exhausted").is_none(),
-            "false must be skipped: {v}"
-        );
-        r.budget_exhausted = true;
-        let v = serde_json::to_value(&r).expect("serialise");
-        assert_eq!(v.get("budget_exhausted"), Some(&serde_json::Value::Bool(true)));
-    }
-}
+#[path = "models_tests.rs"]
+mod tests;

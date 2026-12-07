@@ -17,6 +17,7 @@ pub mod leader_table;
 pub mod ledger;
 pub mod ledger_columns;
 pub mod ledger_rows;
+mod numbered_rows;
 pub mod ruled_frame;
 pub mod rule_bands;
 pub mod rulers;

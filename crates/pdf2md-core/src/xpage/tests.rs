@@ -297,3 +297,25 @@ fn caption_identifiers_ignore_continuation_forms_and_prose() {
         assert_eq!(caption::caption_id(line).as_deref(), id, "{line}");
     }
 }
+
+/// An appendix table is captioned "Appendix Table A." and its identifier may
+/// be a bare letter: it names a different table than the numbered table on
+/// the previous page, so its rows are not appended there.
+#[test]
+fn appendix_table_caption_is_read_with_a_letter_identifier() {
+    for (line, id) in [
+        ("### Appendix Table A. Real Output and Related Aggregates:", Some("a")),
+        ("**Appendix Table B. Unadjusted Output**", Some("b")),
+        ("Annex Table C: Stocks", Some("c")),
+        ("Appendix Table A shows the aggregates.", None),
+        ("Table A shows the aggregates.", None),
+    ] {
+        assert_eq!(caption::caption_id(line).as_deref(), id, "{line}");
+    }
+    let pages = vec![
+        page(1, "### Table 18. Prices (units)\n\n| | Q1 | Q2 |\n| --- | --- | --- |\n| a1 | 1.0 | 2.0 |\n"),
+        page(2, "### Appendix Table A. Output (units)\n\n| | Q1 | Q2 |\n| --- | --- | --- |\n| b1 | 3.0 | 4.0 |\n"),
+    ];
+    let md = run(&pages);
+    assert_eq!(count_table_headers(&md, "| | Q1 | Q2 |"), 2, "{md}");
+}

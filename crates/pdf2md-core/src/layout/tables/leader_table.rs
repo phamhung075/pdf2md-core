@@ -21,10 +21,21 @@
 //!
 //! A table of contents is never rebuilt: its leader is followed by a single
 //! page number, while a statistical row carries at least two values.
+//!
+//! The same model reads a *dense* statistical table that draws no leaders at
+//! all (national-accounts releases): many right-aligned numeric columns set
+//! closer together than a column gutter, so the generic scan fuses
+//! neighbouring values into one cell and splits the table into fragments. A
+//! run with too few leader rows is anchored on its rows carrying many values
+//! instead; a line-number column and wrapped labels are read by
+//! [`super::numbered_rows`].
 
 use super::header_rows::line_font_size;
 use super::leader_header::{header_line, leader_header_rows};
-use super::leader_rows::{assign_values, parse_leader_row, value_columns, LeaderRow, ValueColumn};
+use super::leader_rows::{
+    absorb_values, assign_values, is_mark_line, parse_leader_row, supported_columns, value_columns, values_left_of, LeaderRow, ValueColumn,
+};
+use super::numbered_rows::apply_line_numbers;
 use super::rulers::{min_gutter_for, TableHit};
 use crate::layout::glyph_stream::Span;
 use crate::models::BoundingBox;
@@ -45,6 +56,11 @@ const MIN_HEADERLESS_COLUMNS: usize = 3;
 const MEASURE_MARKS: &str = ".,%$\u{20ac}\u{a3}";
 /// A label-only section row holds at most this many words.
 const MAX_SECTION_WORDS: usize = 12;
+/// Without leaders, a row anchors a dense table when it carries at least this
+/// many values (a prose line ending in a figure or two never does).
+const MIN_DENSE_VALUES: usize = 6;
+/// A dense table without leaders needs at least this many anchoring rows.
+const MIN_DENSE_ROWS: usize = 3;
 
 /// How a line takes part in a statistical-table region.
 #[derive(Clone, Copy, PartialEq)]
@@ -57,11 +73,25 @@ enum RowKind {
     Section,
 }
 
+/// Whether `row` is a line of measured values without a label: the values of
+/// a row whose label wraps over the lines around them (set vertically centred
+/// in its cell). A line of bare years is a header line, never such a row.
+fn is_value_line(row: &LeaderRow) -> bool {
+    row.label.is_empty()
+        && row.values.len() >= MIN_DENSE_VALUES
+        && row.values.iter().any(|v| v.text.chars().any(|c| MEASURE_MARKS.contains(c)))
+}
+
 fn row_kind(row: &LeaderRow) -> Option<RowKind> {
+    if is_value_line(row) {
+        return Some(RowKind::Plain);
+    }
     if row.label.is_empty() {
         return None;
     }
-    if row.leader {
+    // A row whose later value cells hold dotted placeholders reads like a
+    // leaderless one: its few real values join the columns, never define them.
+    if row.leader && row.fills == 0 {
         return (row.values.len() >= MIN_LEADER_VALUES).then_some(RowKind::Leader);
     }
     if !row.values.is_empty() {
@@ -70,7 +100,9 @@ fn row_kind(row: &LeaderRow) -> Option<RowKind> {
     (row.words <= MAX_SECTION_WORDS).then_some(RowKind::Section)
 }
 
-/// Runs of consecutive candidate lines, each a list of line indices.
+/// Runs of consecutive candidate lines, each a list of line indices. A raised
+/// footnote mark left on a line of its own between two rows does not break a
+/// run.
 fn candidate_runs(lines: &[Vec<Span>], kinds: &[Option<RowKind>]) -> Vec<Vec<usize>> {
     let mut runs: Vec<Vec<usize>> = Vec::new();
     for i in 0..lines.len() {
@@ -80,7 +112,8 @@ fn candidate_runs(lines: &[Vec<Span>], kinds: &[Option<RowKind>]) -> Vec<Vec<usi
         let joins = runs.last().and_then(|r| r.last()).is_some_and(|&p| {
             let gap = lines[p][0].y - lines[i][0].y;
             let size = line_font_size(&lines[p]).max(line_font_size(&lines[i]));
-            p + 1 == i && gap > 0.0 && gap <= MAX_ROW_GAP_EM * size
+            let between_marks = (p + 1..i).all(|m| is_mark_line(&lines[m], size));
+            between_marks && p < i && gap > 0.0 && gap <= MAX_ROW_GAP_EM * size
         });
         if joins {
             runs.last_mut().expect("checked above").push(i);
@@ -97,10 +130,17 @@ fn candidate_runs(lines: &[Vec<Span>], kinds: &[Option<RowKind>]) -> Vec<Vec<usi
 /// gutter (a prose line ending in a number); one carrying a value in several
 /// columns is a data row however close its long label runs to the values.
 /// A label-only section line that starts in the label column may run on over
-/// the value columns, unless it reads as a header line over them.
-fn fits(row: &LeaderRow, kind: RowKind, line: &[Span], cols: &[ValueColumn], gutter: f64) -> Option<Vec<usize>> {
+/// the value columns, unless it reads as a header line over them. In a dense
+/// table a label-only line set wholly over the value columns is a panel
+/// heading ("Contributions to percent change") between row groups, unless it
+/// reads as a header line.
+fn fits(row: &LeaderRow, kind: RowKind, line: &[Span], cols: &[ValueColumn], gutter: f64, dense: bool) -> Option<Vec<usize>> {
     let value_left = cols.first()?.x0;
     if kind == RowKind::Section && row.label_x0 < value_left - gutter && row.label_x1 >= value_left - gutter {
+        return header_line(line, cols).is_none().then(Vec::new);
+    }
+    let over_values = row.label_x0 >= value_left - gutter && row.label_x1 <= cols.last()?.x1;
+    if dense && kind == RowKind::Section && over_values {
         return header_line(line, cols).is_none().then(Vec::new);
     }
     let full_row = kind == RowKind::Leader || row.values.len() >= MIN_LEADER_VALUES;
@@ -111,20 +151,39 @@ fn fits(row: &LeaderRow, kind: RowKind, line: &[Span], cols: &[ValueColumn], gut
     assign_values(row, cols)
 }
 
-/// The run's value columns, read from its leader rows. `None` when the run
-/// has too few leader rows or columns, or a leader row puts two values in one
-/// column.
-fn run_columns(rows: &[Option<LeaderRow>], kinds: &[Option<RowKind>], run: &[usize]) -> Option<Vec<ValueColumn>> {
-    let leader_rows: Vec<&LeaderRow> = run
-        .iter()
-        .filter(|&&i| kinds[i] == Some(RowKind::Leader))
-        .filter_map(|&i| rows[i].as_ref())
-        .collect();
-    if leader_rows.len() < MIN_LEADER_ROWS {
+/// Whether a row of `kind` anchors a dense table without leaders.
+fn is_dense(row: Option<&LeaderRow>, kind: Option<RowKind>) -> bool {
+    kind == Some(RowKind::Plain) && row.is_some_and(|r| r.values.len() >= MIN_DENSE_VALUES)
+}
+
+/// The rows of `run` that define its value columns, and how many a table
+/// needs: its leader rows when it has enough, else its dense rows. Empty when
+/// it has too few of either.
+fn run_anchors(rows: &[Option<LeaderRow>], kinds: &[Option<RowKind>], run: &[usize]) -> Anchors {
+    let leaders: Vec<usize> = run.iter().copied().filter(|&i| kinds[i] == Some(RowKind::Leader)).collect();
+    if leaders.len() >= MIN_LEADER_ROWS {
+        return Anchors { lines: leaders, min_rows: MIN_LEADER_ROWS, dense: false };
+    }
+    let dense: Vec<usize> = run.iter().copied().filter(|&i| is_dense(rows[i].as_ref(), kinds[i])).collect();
+    if dense.len() >= MIN_DENSE_ROWS {
+        return Anchors { lines: dense, min_rows: MIN_DENSE_ROWS, dense: true };
+    }
+    Anchors { lines: Vec::new(), min_rows: usize::MAX, dense: false }
+}
+
+/// The value columns read from `anchors`. `None` when there are too few
+/// columns, or an anchor row puts two values in one column. Dense anchors
+/// drop leading columns few of them fill, reading those values as label text.
+fn run_columns(rows: &[Option<LeaderRow>], anchors: &Anchors) -> Option<Vec<ValueColumn>> {
+    let anchor_rows: Vec<&LeaderRow> = anchors.lines.iter().filter_map(|&i| rows[i].as_ref()).collect();
+    if anchor_rows.is_empty() {
         return None;
     }
-    let cols = value_columns(leader_rows.iter().copied());
-    let consistent = leader_rows.iter().all(|r| assign_values(r, &cols).is_some());
+    let cols = if anchors.dense { supported_columns(&anchor_rows) } else { value_columns(anchor_rows.iter().copied()) };
+    let value_left = cols.first()?.x0;
+    let consistent = anchor_rows
+        .iter()
+        .all(|r| assign_values(&absorb_values(r, values_left_of(r, value_left)), &cols).is_some());
     (cols.len() >= MIN_LEADER_VALUES && consistent).then_some(cols)
 }
 
@@ -137,11 +196,12 @@ fn body_segments(
     run: &[usize],
     cols: &[ValueColumn],
     gutter: f64,
+    dense: bool,
 ) -> Vec<Vec<(usize, Vec<String>)>> {
     let mut segments: Vec<Vec<(usize, Vec<String>)>> = vec![Vec::new()];
     for &i in run {
         let placed = match (rows[i].as_ref(), kinds[i]) {
-            (Some(row), Some(kind)) => fits(row, kind, &lines[i], cols, gutter).map(|p| (row, p)),
+            (Some(row), Some(kind)) => fits(row, kind, &lines[i], cols, gutter, dense).map(|p| (row, p)),
             _ => None,
         };
         let Some((row, placed)) = placed else {
@@ -168,19 +228,29 @@ fn reads_as_data(body: &[(usize, Vec<String>)], cols: &[ValueColumn]) -> bool {
             .any(|v| v.chars().any(|c| MEASURE_MARKS.contains(c)) && v.chars().any(|c| c.is_ascii_digit()))
 }
 
+/// The anchor rows of a run, how many of them a table needs, and whether
+/// they are dense leaderless rows.
+struct Anchors {
+    lines: Vec<usize>,
+    min_rows: usize,
+    dense: bool,
+}
+
 /// One table from a body segment, its header lines prepended. `None` when
-/// the segment holds too few leader rows.
+/// the segment holds too few anchor rows.
 fn segment_table(
     lines: &[Vec<Span>],
+    rows: &[Option<LeaderRow>],
     kinds: &[Option<RowKind>],
     mut body: Vec<(usize, Vec<String>)>,
     cols: &[ValueColumn],
+    anchors: &Anchors,
 ) -> Option<TableHit> {
     let is_section = |i: usize| kinds[i] == Some(RowKind::Section);
     while body.last().is_some_and(|(i, _)| is_section(*i)) {
         body.pop();
     }
-    if body.iter().filter(|(i, _)| kinds[*i] == Some(RowKind::Leader)).count() < MIN_LEADER_ROWS {
+    if body.iter().filter(|(i, _)| anchors.lines.contains(i)).count() < anchors.min_rows {
         return None;
     }
     let header = leader_header_rows(lines, body[0].0, cols);
@@ -195,6 +265,7 @@ fn segment_table(
     }
     let start = header.first().map_or(body[0].0, |(i, _)| *i);
     let end = body.last()?.0;
+    let (header, body) = apply_line_numbers(lines, rows, header, body, cols.first()?.x0);
     let mut bbox = BoundingBox::new(f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY);
     for sp in lines[start..=end].iter().flatten() {
         bbox.x0 = bbox.x0.min(sp.x);
@@ -208,22 +279,15 @@ fn segment_table(
 
 /// `row` read as a label-only line: its number-like tokens are label text.
 fn as_label_line(row: &LeaderRow) -> LeaderRow {
-    let mut label = row.label.clone();
-    for v in &row.values {
-        if !label.is_empty() {
-            label.push(' ');
-        }
-        label.push_str(v.text.trim());
-    }
-    let label_x0 = row.values.iter().map(|v| v.x0).fold(row.label_x0, f64::min);
-    let label_x1 = row.values.iter().map(|v| v.x1).fold(row.label_x1, f64::max);
-    LeaderRow { label, label_x0, label_x1, leader: false, values: Vec::new(), words: row.words }
+    LeaderRow { leader: false, ..absorb_values(row, row.values.len()) }
 }
 
 /// Re-read, against the run's columns, the leaderless lines with a "value"
 /// starting left of the value area ("Real output (billion $2017)"), or whose
 /// label already runs into it, as label-only section lines: a number inside
-/// a label is not a data cell.
+/// a label is not a data cell. A line whose label ends in such a number (a
+/// footnote mark) before values that do lie in the value area keeps those
+/// values, the number joining its label.
 fn reclassify_label_lines(
     rows: &[Option<LeaderRow>],
     kinds: &[Option<RowKind>],
@@ -234,6 +298,12 @@ fn reclassify_label_lines(
     let value_left = cols.first().map_or(f64::NEG_INFINITY, |c| c.x0);
     for &i in run {
         let Some(row) = rows[i].as_ref() else { continue };
+        let k = values_left_of(row, value_left);
+        let rest_in_area = row.values.get(k).is_some_and(|v| v.x0 >= value_left);
+        if kinds[i] == Some(RowKind::Plain) && k > 0 && rest_in_area && row.label_x1 < value_left {
+            rows[i] = Some(absorb_values(row, k));
+            continue;
+        }
         let in_label_area = row.label_x1 >= value_left || row.values.iter().any(|v| v.x0 < value_left);
         if kinds[i] == Some(RowKind::Plain) && in_label_area && row.words <= MAX_SECTION_WORDS {
             rows[i] = Some(as_label_line(row));
@@ -243,15 +313,31 @@ fn reclassify_label_lines(
     (rows, kinds)
 }
 
-/// The tables rebuilt from one candidate run.
-fn run_tables(lines: &[Vec<Span>], rows: &[Option<LeaderRow>], kinds: &[Option<RowKind>], run: &[usize]) -> Vec<TableHit> {
-    let Some(cols) = run_columns(rows, kinds, run) else { return Vec::new() };
+/// The tables rebuilt from one candidate run, and whether they are dense
+/// tables without leaders.
+fn run_tables(lines: &[Vec<Span>], rows: &[Option<LeaderRow>], kinds: &[Option<RowKind>], run: &[usize]) -> (Vec<TableHit>, bool) {
+    let anchors = run_anchors(rows, kinds, run);
+    let Some(cols) = run_columns(rows, &anchors) else { return (Vec::new(), false) };
     let (rows, kinds) = reclassify_label_lines(rows, kinds, run, &cols);
     let gutter = min_gutter_for(line_font_size(&lines[run[0]]));
-    body_segments(lines, &rows, &kinds, run, &cols, gutter)
+    let tables = body_segments(lines, &rows, &kinds, run, &cols, gutter, anchors.dense)
         .into_iter()
-        .filter_map(|seg| segment_table(lines, &kinds, seg, &cols))
-        .collect()
+        .filter_map(|seg| segment_table(lines, &rows, &kinds, seg, &cols, &anchors))
+        .collect();
+    (tables, anchors.dense)
+}
+
+/// Whether dense `tables` hold every data row of the generic hits they
+/// overlap. A dense rebuild that would leave some of those rows outside any
+/// table reads the region worse than the generic grid and is not used.
+fn covers_hits(tables: &[TableHit], hits: &[TableHit], kinds: &[Option<RowKind>]) -> bool {
+    let overlaps = |h: &TableHit| tables.iter().any(|t| t.start <= h.end && h.start <= t.end);
+    let data = |i: usize| matches!(kinds[i], Some(RowKind::Plain) | Some(RowKind::Leader));
+    hits.iter()
+        .filter(|h| overlaps(h))
+        .flat_map(|h| h.start..=h.end)
+        .filter(|&i| data(i))
+        .all(|i| tables.iter().any(|t| (t.start..=t.end).contains(&i)))
 }
 
 /// Rebuild every dot-leader statistical table on the page and drop the
@@ -259,16 +345,23 @@ fn run_tables(lines: &[Vec<Span>], rows: &[Option<LeaderRow>], kinds: &[Option<R
 pub fn apply_leader_table_model(lines: &[Vec<Span>], hits: Vec<TableHit>) -> Vec<TableHit> {
     let rows: Vec<Option<LeaderRow>> = lines.iter().map(|l| parse_leader_row(l)).collect();
     let kinds: Vec<Option<RowKind>> = rows.iter().map(|r| r.as_ref().and_then(row_kind)).collect();
-    if !kinds.contains(&Some(RowKind::Leader)) {
+    let dense_rows = rows.iter().zip(&kinds).filter(|(r, k)| is_dense(r.as_ref(), **k)).count();
+    if !kinds.contains(&Some(RowKind::Leader)) && dense_rows < MIN_DENSE_ROWS {
         return hits;
     }
     let disjoint = |a: &TableHit, b: &TableHit| a.end < b.start || a.start > b.end;
     // Header lines are looked up above each body; one reaching into the table
     // rebuilt just above it would claim that table's rows twice.
     let mut tables: Vec<TableHit> = Vec::new();
-    for t in candidate_runs(lines, &kinds).iter().flat_map(|run| run_tables(lines, &rows, &kinds, run)) {
-        if tables.iter().all(|k| disjoint(k, &t)) {
-            tables.push(t);
+    for run in candidate_runs(lines, &kinds) {
+        let (rebuilt, dense) = run_tables(lines, &rows, &kinds, &run);
+        if dense && !covers_hits(&rebuilt, &hits, &kinds) {
+            continue;
+        }
+        for t in rebuilt {
+            if tables.iter().all(|k| disjoint(k, &t)) {
+                tables.push(t);
+            }
         }
     }
     if tables.is_empty() {
@@ -279,3 +372,7 @@ pub fn apply_leader_table_model(lines: &[Vec<Span>], hits: Vec<TableHit>) -> Vec
     out.sort_by_key(|h| h.start);
     out
 }
+
+#[cfg(test)]
+#[path = "leader_table_tests.rs"]
+mod tests;

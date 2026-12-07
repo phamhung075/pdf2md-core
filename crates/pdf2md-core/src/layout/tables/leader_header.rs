@@ -17,7 +17,7 @@
 //! empty, with the per-column row as the next table row.
 
 use super::header_rows::line_font_size;
-use super::leader_rows::{leader_run, ValueColumn};
+use super::leader_rows::{is_value_text, leader_run, ValueColumn};
 use super::rulers::{line_words, min_gutter_for, row_cells};
 use crate::layout::glyph_stream::Span;
 
@@ -30,6 +30,10 @@ const MAX_HEADER_GAP_EM: f64 = 3.5;
 const MAX_HEADER_CELL_WORDS: usize = 4;
 /// A per-column header row labels at least this fraction of the columns.
 const MIN_COLUMN_ROW_FILL: f64 = 0.5;
+/// Over columns set closer together than a column gutter, header labels are
+/// separate cells when farther apart than this fraction of the narrowest gap
+/// between two value columns.
+const DENSE_HEADER_GAP_FRAC: f64 = 0.6;
 
 /// How one header line reads over the value columns.
 pub(super) enum HeaderKind {
@@ -119,26 +123,44 @@ fn nearest_groups(centers: &[f64], cols: &[ValueColumn]) -> Option<Vec<usize>> {
 
 /// The cells as group labels, each placed at the first column of its group:
 /// groups tiling the columns under centred labels when they do
-/// ([`tiled_groups`]), else nearest-centre groups ([`nearest_groups`]).
+/// ([`tiled_groups`]), else nearest-centre groups ([`nearest_groups`]); a
+/// lone off-centre label labels the column under it.
 fn as_group_row(cells: &[(f64, f64, String)], cols: &[ValueColumn]) -> Option<Vec<(usize, String)>> {
     if cells.is_empty() || cells.len() >= cols.len() {
         return None;
     }
     let centers: Vec<f64> = cells.iter().map(|(x0, x1, _)| 0.5 * (x0 + x1)).collect();
-    let firsts = tiled_groups(&centers, cols).or_else(|| nearest_groups(&centers, cols))?;
+    // A lone label spans every column only when centred over them; one set
+    // off-centre (a "Line" label over the right number column) labels the
+    // column under it.
+    let lone = || {
+        let bounds = slot_bounds(cols);
+        Some(vec![bounds.iter().take_while(|&&b| centers[0] >= b).count()])
+    };
+    let firsts = match centers.len() {
+        1 => tiled_groups(&centers, cols).or_else(lone)?,
+        _ => tiled_groups(&centers, cols).or_else(|| nearest_groups(&centers, cols))?,
+    };
     Some(firsts.into_iter().zip(cells.iter().map(|(_, _, t)| t.clone())).collect())
 }
 
-/// Read `line` as a header line over `cols`: label-column text (wholly left
-/// of the value area) and value-area cells. `None` when a cell straddles the
-/// value area's edge, carries a leader or is too long, or the value-area cells
-/// read neither as a per-column row nor as a group row.
-pub(super) fn header_line(line: &[Span], cols: &[ValueColumn]) -> Option<(String, HeaderKind)> {
-    let gutter = min_gutter_for(line_font_size(line));
+/// Narrowest gap between two neighbouring value columns.
+fn narrowest_column_gap(cols: &[ValueColumn]) -> Option<f64> {
+    cols.windows(2).map(|p| p[1].x0 - p[0].x1).filter(|g| *g > 0.0).min_by(|a, b| a.total_cmp(b))
+}
+
+/// Whether header cell `text` is a label: words or a year, not a figure.
+fn label_like(text: &str) -> bool {
+    !is_value_text(text) || crate::models::year_header::is_year(text)
+}
+
+/// Read `line` as a header line over `cols` with cells split at `split`; the
+/// value area starts a column `gutter` left of the first column.
+fn header_line_at(line: &[Span], cols: &[ValueColumn], split: f64, gutter: f64) -> Option<(String, HeaderKind)> {
     let value_left = cols.first()?.x0 - gutter;
     let mut label: Vec<String> = Vec::new();
     let mut cells: Vec<(f64, f64, String)> = Vec::new();
-    for (x0, x1, text) in row_cells(&line_words(line), gutter) {
+    for (x0, x1, text) in row_cells(&line_words(line), split) {
         if leader_run(&text).is_some() || text.split_whitespace().count() > MAX_HEADER_CELL_WORDS {
             return None;
         }
@@ -160,9 +182,28 @@ pub(super) fn header_line(line: &[Span], cols: &[ValueColumn]) -> Option<(String
     Some((label.join(" "), kind))
 }
 
+/// Read `line` as a header line over `cols`: label-column text (wholly left
+/// of the value area) and value-area cells. `None` when a cell straddles the
+/// value area's edge, carries a leader or is too long, or the value-area cells
+/// read neither as a per-column row nor as a group row. Over columns set
+/// tighter than a column gutter, neighbouring labels sit closer than one too
+/// ("2022 2023" over two adjacent columns, which a gutter-wide split reads as
+/// one group label), so the line is read first with cells split at a fraction
+/// of the narrowest column gap, and at the gutter when that does not read.
+pub(super) fn header_line(line: &[Span], cols: &[ValueColumn]) -> Option<(String, HeaderKind)> {
+    let gutter = min_gutter_for(line_font_size(line));
+    let dense = narrowest_column_gap(cols).map(|g| DENSE_HEADER_GAP_FRAC * g).filter(|&d| d < gutter);
+    dense
+        .and_then(|d| header_line_at(line, cols, d, gutter))
+        .or_else(|| header_line_at(line, cols, gutter, gutter))
+}
+
 /// The header lines directly above line `first`, top to bottom, as
 /// `(line index, row)` where a row holds the label column then one cell per
-/// value column. At most one per-column row, the lowest; group rows above it.
+/// value column. At most one per-column row of data-like labels, the lowest;
+/// above it group rows, and per-column rows of years or words only ("2024
+/// 2025" over "(1) (2)"), never a row of figures (the last row of a table
+/// above).
 pub(super) fn leader_header_rows(lines: &[Vec<Span>], first: usize, cols: &[ValueColumn]) -> Vec<(usize, Vec<String>)> {
     let mut found: Vec<(usize, Vec<String>)> = Vec::new();
     let mut seen_columns = false;
@@ -177,7 +218,7 @@ pub(super) fn leader_header_rows(lines: &[Vec<Span>], first: usize, cols: &[Valu
         }
         let Some((label, kind)) = header_line(&lines[j], cols) else { break };
         let placed = match kind {
-            HeaderKind::Columns(_) if seen_columns => break,
+            HeaderKind::Columns(ref p) if seen_columns && !p.iter().all(|(_, t)| label_like(t)) => break,
             HeaderKind::Columns(p) => {
                 seen_columns = true;
                 p
@@ -195,3 +236,7 @@ pub(super) fn leader_header_rows(lines: &[Vec<Span>], first: usize, cols: &[Valu
     found.reverse();
     found
 }
+
+#[cfg(test)]
+#[path = "leader_header_tests.rs"]
+mod tests;

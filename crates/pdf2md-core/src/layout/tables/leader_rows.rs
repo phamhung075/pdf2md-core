@@ -28,8 +28,33 @@ const ELLIPSIS_DOTS: usize = 3;
 const PLACEHOLDERS: [&str; 10] = ["-", "\u{2013}", "\u{2014}", "--", "NA", "N/A", "n/a", "(NA)", "(s)", "W"];
 /// Currency signs a producer may draw as their own token before a value.
 const CURRENCY_SIGNS: [&str; 3] = ["$", "\u{20ac}", "\u{a3}"];
-/// Characters a numeric value may carry besides its digits.
-const VALUE_PUNCT: &str = ".,%()+-\u{2212}\u{2013}$\u{20ac}\u{a3} ";
+/// Characters a numeric value may carry besides its digits (`*` marks a
+/// suppressed or combined figure, "**761").
+const VALUE_PUNCT: &str = ".,%()+-\u{2212}\u{2013}$\u{20ac}\u{a3}* ";
+/// A dotted placeholder filling a value cell holds at least this many dots.
+const MIN_FILL_DOTS: usize = 2;
+/// A line number (the row's reference number before its label) has at most
+/// this many digits.
+const MAX_LINE_NUMBER_DIGITS: usize = 4;
+/// A leading value column of a dense table is a column only when at least
+/// this share of its anchor rows put a value in it; below that it is a
+/// footnote mark or a number inside a few labels.
+const MIN_LEAD_COLUMN_SUPPORT: f64 = 0.5;
+/// A raised footnote mark (or a list of them, "2,3") set on a line of its
+/// own holds at most this many characters.
+const MAX_MARK_CHARS: usize = 5;
+/// A lettered mark ("r", "p") holds at most this many characters; longer
+/// letter runs are words.
+const MAX_LETTER_MARK_CHARS: usize = 2;
+/// Characters a footnote mark list may hold besides letters and digits.
+const MARK_SEPARATORS: &str = ",*";
+/// A raised footnote mark is set smaller than this fraction of the row text
+/// around it.
+const MARK_SIZE_FRAC: f64 = 0.85;
+/// A line number is set off from its label by at least this many em: wider
+/// than a word space, so a label that merely starts with a number ("2023
+/// revenue") keeps it.
+const LINE_NUMBER_GAP_EM: f64 = 0.45;
 
 /// One visual line read as a statistical-table row.
 #[derive(Debug, Clone)]
@@ -46,6 +71,20 @@ pub(super) struct LeaderRow {
     pub(super) values: Vec<WordTok>,
     /// Word count of the line, leader excluded.
     pub(super) words: usize,
+    /// Dotted placeholders standing in value cells after the leader.
+    pub(super) fills: usize,
+    /// The label's leading line number, when it is set off from the rest.
+    pub(super) number: Option<LineNumber>,
+}
+
+/// A row's leading reference number, still part of [`LeaderRow::label`].
+#[derive(Debug, Clone)]
+pub(super) struct LineNumber {
+    pub(super) text: String,
+    /// Centre of the number.
+    pub(super) center: f64,
+    /// Left edge of the label text after the number.
+    pub(super) rest_x0: f64,
 }
 
 /// One value column: the union of its values' horizontal extents.
@@ -149,6 +188,42 @@ fn join_currency_signs(words: Vec<WordTok>) -> Vec<WordTok> {
     out
 }
 
+/// Whether `line` holds nothing but a raised footnote mark set smaller than
+/// row text of size `row_size` (a superscript the line builder left on a
+/// visual line of its own between two rows).
+pub(super) fn is_mark_line(line: &[Span], row_size: f64) -> bool {
+    let text: String = line.iter().map(|s| s.text.as_str()).collect::<String>();
+    let marks: Vec<char> = text.chars().filter(|c| !c.is_whitespace()).collect();
+    let size = line.iter().map(|s| s.size).fold(0.0, f64::max);
+    let mark_chars = marks.iter().all(|&c| c.is_alphanumeric() || MARK_SEPARATORS.contains(c));
+    let max_chars = if marks.iter().any(|c| c.is_alphabetic()) { MAX_LETTER_MARK_CHARS } else { MAX_MARK_CHARS };
+    !marks.is_empty() && marks.len() <= max_chars && mark_chars && size < MARK_SIZE_FRAC * row_size
+}
+
+/// Whether `text` is a dotted placeholder (a run of dots and nothing else).
+fn is_fill(text: &str) -> bool {
+    let t = text.trim();
+    t.chars().filter(|&c| is_dot(c)).count() >= MIN_FILL_DOTS && t.chars().all(|c| is_dot(c) || c == ' ')
+}
+
+/// Whether `text` reads as a line number: a short run of digits.
+pub(super) fn is_line_number_text(text: &str) -> bool {
+    let t = text.trim();
+    !t.is_empty() && t.len() <= MAX_LINE_NUMBER_DIGITS && t.chars().all(|c| c.is_ascii_digit())
+}
+
+/// The leading line number of label words `label`: a short integer set off
+/// from the next word by more than a word space.
+fn line_number(label: &[WordTok], size: f64) -> Option<LineNumber> {
+    let (first, next) = (label.first()?, label.get(1)?);
+    let t = first.text.trim();
+    (is_line_number_text(t) && next.x0 - first.x1 >= LINE_NUMBER_GAP_EM * size).then(|| LineNumber {
+        text: t.to_string(),
+        center: 0.5 * (first.x0 + first.x1),
+        rest_x0: next.x0,
+    })
+}
+
 /// Read `line` as a statistical-table row. With a dot leader, the label is
 /// what precedes it and every token after it must be a value; without one,
 /// the values are the line's trailing run of value tokens. `None` for an
@@ -158,7 +233,11 @@ pub(super) fn parse_leader_row(line: &[Span]) -> Option<LeaderRow> {
     if words.is_empty() {
         return None;
     }
-    let leader_at = words.iter().position(|w| leader_run(&w.text).is_some());
+    // A run of dots after a value (other placeholders between them allowed)
+    // fills an empty value cell, not a leader: a leader follows label text.
+    let after_value = |k: usize| words[..k].iter().rev().find(|w| !is_fill(&w.text)).is_some_and(|w| is_value_text(&w.text));
+    let leader_at = (0..words.len()).find(|&k| leader_run(&words[k].text).is_some() && !(is_fill(&words[k].text) && after_value(k)));
+    let fills;
     let (mut label_words, values, leader) = match leader_at {
         Some(k) => {
             let w = &words[k];
@@ -173,11 +252,17 @@ pub(super) fn parse_leader_row(line: &[Span]) -> Option<LeaderRow> {
                 values.push(tail_token(w, e));
             }
             values.extend(words[k + 1..].iter().cloned());
+            // Dotted placeholders in later value cells are empty cells.
+            let before = values.len();
+            values.retain(|v| !is_fill(&v.text));
+            fills = before - values.len();
             (label, values, true)
         }
         None => {
-            let split = words.iter().rposition(|w| !is_value_text(&w.text)).map_or(0, |i| i + 1);
-            (words[..split].to_vec(), words[split..].to_vec(), false)
+            let split = words.iter().rposition(|w| !is_value_text(&w.text) && !is_fill(&w.text)).map_or(0, |i| i + 1);
+            let values: Vec<WordTok> = words[split..].iter().filter(|w| !is_fill(&w.text)).cloned().collect();
+            fills = words.len() - split - values.len();
+            (words[..split].to_vec(), values, false)
         }
     };
     if !values.iter().all(|v| is_value_text(&v.text)) {
@@ -193,7 +278,9 @@ pub(super) fn parse_leader_row(line: &[Span]) -> Option<LeaderRow> {
     let label_x0 = label_words.iter().map(|w| w.x0).fold(f64::INFINITY, f64::min);
     let label_x1 = label_words.iter().map(|w| w.x1).fold(f64::NEG_INFINITY, f64::max);
     let words = label_words.len() + values.len();
-    Some(LeaderRow { label, label_x0, label_x1, leader, values, words })
+    let size = line.iter().map(|s| s.size).fold(0.0, f64::max);
+    let number = line_number(&label_words, size);
+    Some(LeaderRow { label, label_x0, label_x1, leader, values, words, fills, number })
 }
 
 /// Value columns of `rows`: overlapping value extents merged left to right.
@@ -207,6 +294,38 @@ pub(super) fn value_columns<'a>(rows: impl Iterator<Item = &'a LeaderRow>) -> Ve
             _ => cols.push(ValueColumn { x0, x1 }),
         }
     }
+    cols
+}
+
+/// `row` with its first `k` values read as label text: a number inside a
+/// label (a footnote mark, a year in a caption) is not a data cell.
+pub(super) fn absorb_values(row: &LeaderRow, k: usize) -> LeaderRow {
+    let k = k.min(row.values.len());
+    let mut label = row.label.clone();
+    for v in &row.values[..k] {
+        if !label.is_empty() {
+            label.push(' ');
+        }
+        label.push_str(v.text.trim());
+    }
+    let label_x0 = row.values[..k].iter().map(|v| v.x0).fold(row.label_x0, f64::min);
+    let label_x1 = row.values[..k].iter().map(|v| v.x1).fold(row.label_x1, f64::max);
+    LeaderRow { label, label_x0, label_x1, values: row.values[k..].to_vec(), ..row.clone() }
+}
+
+/// Number of leading values of `row` lying wholly left of `value_left`.
+pub(super) fn values_left_of(row: &LeaderRow, value_left: f64) -> usize {
+    row.values.iter().take_while(|v| v.x1 < value_left).count()
+}
+
+/// Value columns of dense rows `rows`, without leading columns too few of the
+/// rows fill ([`MIN_LEAD_COLUMN_SUPPORT`]).
+pub(super) fn supported_columns(rows: &[&LeaderRow]) -> Vec<ValueColumn> {
+    let mut cols = value_columns(rows.iter().copied());
+    let need = MIN_LEAD_COLUMN_SUPPORT * rows.len() as f64;
+    let support = |c: &ValueColumn| rows.iter().filter(|r| r.values.iter().any(|v| v.x1 > c.x0 && v.x0 < c.x1)).count() as f64;
+    let lead = cols.iter().take_while(|c| support(c) < need).count();
+    cols.drain(..lead);
     cols
 }
 
