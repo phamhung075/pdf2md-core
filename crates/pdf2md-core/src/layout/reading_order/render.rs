@@ -190,6 +190,7 @@ pub fn render_cluster(lines: &[Vec<Span>], page_width: Option<f64>) -> String {
 
     let body_size = body_size_for(lines);
     let mut list_state = ListRunState::default();
+    list_state.begin_column(lines);
     let mut out = String::new();
     let mut prev_line_y: Option<f64> = None;
 
@@ -225,6 +226,7 @@ pub fn render_human_order(lines: &[Vec<Span>], page_height: f64, drop_furniture:
         }
         let mut prev_y: Option<f64> = None;
         let mut list_state = ListRunState::default();
+        list_state.begin_column(stream);
         for line in stream {
             if drop_furniture && is_page_number_line(line, page_height) {
                 continue;

@@ -372,13 +372,15 @@ pub(crate) fn push_line_with(
             out.push('\n');
         }
     }
-    for seg in split_hard_breaks(line, page_width) {
+    let segs = split_hard_breaks(line, page_width);
+    let whole = segs.len() == 1;
+    for seg in segs {
         if seg.is_empty() {
             continue;
         }
         let (role, render_slice) = classify_line(&seg, body_size, list_state);
-        out.push_str(format_structured_line(&role, &render(render_slice, page_width)).trim_end());
-        out.push('\n');
+        let text = format_structured_line(&role, &render(render_slice, page_width));
+        emit_line(out, list_state, &seg, &role, text.trim_end(), whole);
     }
     *prev_line_y = Some(line[0].y);
 }

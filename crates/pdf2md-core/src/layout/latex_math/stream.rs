@@ -57,12 +57,13 @@ pub(super) fn render_math_stream(
     }
 
     use crate::layout::reading_order::{
-        classify_line, format_structured_line, split_hard_breaks, ListRunState,
+        classify_line, emit_line, format_structured_line, split_hard_breaks, ListRunState,
     };
 
     let mut out = String::new();
     let mut prev_y: Option<f64> = None;
     let mut list_state = ListRunState::default();
+    list_state.begin_column(stream);
 
     for (i, line) in stream.iter().enumerate() {
         if drop_furniture && crate::layout::reading_order::is_page_number_line(line, page_height) {
@@ -83,8 +84,8 @@ pub(super) fn render_math_stream(
             // fraction/script replacement — those substitutions target formula
             // content, which is never itself a heading or list marker.
             let (role, _) = classify_line(line, body_size, &mut list_state);
-            out.push_str(&format_structured_line(&role, text.trim_end()));
-            out.push('\n');
+            let rendered = format_structured_line(&role, text.trim_end());
+            emit_line(&mut out, &mut list_state, line, &role, &rendered, true);
         } else {
             // Split a row that jams two unrelated regions onto one baseline at
             // the same >2.5em hard break the plain renderer uses
@@ -92,14 +93,16 @@ pub(super) fn render_math_stream(
             // within-line script renderer re-welded such a row into one line —
             // `render_math_line` does not apply `render_spans`'s hard break — so
             // a page whose columns `page_read_order` left fused stayed fused.
-            for seg in split_hard_breaks(line, page_width) {
+            let segs = split_hard_breaks(line, page_width);
+            let whole = segs.len() == 1;
+            for seg in segs {
                 if seg.is_empty() {
                     continue;
                 }
                 let (role, render_slice) = classify_line(&seg, body_size, &mut list_state);
                 let text = render_math_line(render_slice, page_width);
-                out.push_str(&format_structured_line(&role, text.trim_end()));
-                out.push('\n');
+                let rendered = format_structured_line(&role, text.trim_end());
+                emit_line(&mut out, &mut list_state, &seg, &role, &rendered, whole);
             }
         }
         prev_y = Some(line.first().map(|s| s.y).unwrap_or(0.0));

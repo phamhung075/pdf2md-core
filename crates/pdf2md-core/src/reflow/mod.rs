@@ -47,10 +47,12 @@ pub(crate) use hyphen::{
 const STRUCTURAL_STARTS: &[&str] = &["#", "- ", "* ", "> ", "<", "![", "|", "*["];
 
 /// Whole-line inline wrappers the renderer emits, longest opener first so
-/// `**bold**` is not read as an italic `*` wrapping `*bold*`. Used to merge two
+/// `**bold**` is not read as an italic `*` wrapping `*bold*` (and `***x***`,
+/// bold italic, not as either). Used to merge two
 /// consecutive wrapped lines into a single run of the *same* emphasis
 /// (`**a**` + `**b**` -> `**a b**`, not `**a** **b**`).
-const WHOLE_LINE_WRAPPERS: &[(&str, &str)] = &[("**", "**"), ("<u>", "</u>"), ("*", "*")];
+const WHOLE_LINE_WRAPPERS: &[(&str, &str)] =
+    &[("***", "***"), ("**", "**"), ("<u>", "</u>"), ("*", "*")];
 
 /// True when the whitespace-stripped line opens a structural Markdown element.
 fn is_structural_start(t: &str) -> bool {
@@ -181,7 +183,7 @@ fn ends_sentence(t: &str) -> bool {
 
 /// `s` with any trailing `**`/`*`/`</u>` markup removed, so the last *visible*
 /// character can be tested.
-fn trim_trailing_markup(s: &str) -> &str {
+pub(crate) fn trim_trailing_markup(s: &str) -> &str {
     let mut t = s.trim_end();
     loop {
         if let Some(r) = t.strip_suffix("</u>") {
@@ -202,7 +204,7 @@ fn trim_trailing_markup(s: &str) -> &str {
 /// underline markup the renderer put in front of it (`**en` -> `e`,
 /// `<u>For` -> `F`). A wrapped continuation that opens with `**` or `<u>` is
 /// therefore tested by the character the reader actually sees.
-fn first_visible_char(s: &str) -> Option<char> {
+pub(crate) fn first_visible_char(s: &str) -> Option<char> {
     let mut rest = s.trim_start();
     loop {
         if let Some(r) = rest.strip_prefix("<u>") {
@@ -224,7 +226,7 @@ fn first_visible_char(s: &str) -> Option<char> {
 /// Ambiguous shapes are rejected: the closer must be unique to the outer edges
 /// (`<u>a</u> <u>b</u>` is two runs, not one wrapper), and a star wrapper may
 /// not open onto another star (`***x***` is not a `**` wrapper).
-fn whole_line_wrapper(s: &str) -> Option<(&'static str, &'static str)> {
+pub(crate) fn whole_line_wrapper(s: &str) -> Option<(&'static str, &'static str)> {
     let t = s.trim();
     for &(open, close) in WHOLE_LINE_WRAPPERS {
         let Some(inner) = t.strip_prefix(open).and_then(|r| r.strip_suffix(close)) else {
@@ -239,6 +241,22 @@ fn whole_line_wrapper(s: &str) -> Option<(&'static str, &'static str)> {
         return Some((open, close));
     }
     None
+}
+
+/// When `buf` and `next` both carry the same whole-line emphasis, merge them
+/// into one run (`**a**` + `**b**` -> `**a b**`, not `**a** **b**`) and return
+/// true; otherwise leave `buf` untouched and return false.
+pub(crate) fn merge_same_emphasis(buf: &mut String, next: &str) -> bool {
+    let Some((open, close)) = whole_line_wrapper(buf).filter(|w| whole_line_wrapper(next) == Some(*w))
+    else {
+        return false;
+    };
+    let inner = |s: &str| {
+        let t = s.trim();
+        t.strip_prefix(open).and_then(|r| r.strip_suffix(close)).unwrap_or(t).trim().to_string()
+    };
+    *buf = format!("{open}{} {}{close}", inner(buf), inner(next));
+    true
 }
 
 /// Drop the space before an opening `, ; . )` only when the source already has
@@ -373,25 +391,9 @@ pub fn reflow_markdown(input: &str) -> String {
 
         if join {
             let buf = pending.as_mut().expect("pending is set");
-            match whole_line_wrapper(buf).filter(|w| whole_line_wrapper(ln) == Some(*w)) {
-                Some((open, close)) => {
-                    // Both lines carry the same whole-line emphasis: merge them
-                    // into one run rather than leaving `**a** **b**`.
-                    let prev = buf.trim();
-                    let next = ln.trim();
-                    let prev_inner = prev
-                        .strip_prefix(open)
-                        .and_then(|r| r.strip_suffix(close))
-                        .unwrap_or(prev)
-                        .trim();
-                    let next_inner = next
-                        .strip_prefix(open)
-                        .and_then(|r| r.strip_suffix(close))
-                        .unwrap_or(next)
-                        .trim();
-                    *buf = format!("{open}{prev_inner} {next_inner}{close}");
-                }
-                None => match classify_hyphen_join(buf, ln) {
+            match merge_same_emphasis(buf, ln) {
+                true => {}
+                false => match classify_hyphen_join(buf, ln) {
                     HyphenJoin::Dehyphenate
                         if evidence.attests(&dehyphenated_word(buf, ln))
                             || is_unattested_fragment(buf, ln, &evidence) =>

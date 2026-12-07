@@ -27,6 +27,7 @@ pub(crate) fn push_band_lines(
     for band in bands {
         match band {
             ColumnBand::Full(rows) => {
+                list_state.extend_column(rows);
                 for line in rows {
                     push_line_with(out, line, prev_line_y, list_state, body_size, page_width, render);
                 }
@@ -37,6 +38,7 @@ pub(crate) fn push_band_lines(
                 }
                 *prev_line_y = None;
                 *list_state = ListRunState::default();
+                list_state.begin_column(left);
                 for line in left {
                     push_line_with(out, line, prev_line_y, list_state, body_size, page_width, render);
                 }
@@ -54,6 +56,7 @@ pub(crate) fn push_band_lines(
                 }
                 *prev_line_y = None;
                 *list_state = ListRunState::default();
+                list_state.begin_column(right);
                 for line in right {
                     push_line_with(out, line, prev_line_y, list_state, body_size, page_width, render);
                 }
@@ -74,6 +77,7 @@ pub(crate) fn push_band_lines(
                         *prev_line_y = None;
                         *list_state = ListRunState::default();
                     }
+                    list_state.begin_column(col);
                     for line in col {
                         push_line_with(out, line, prev_line_y, list_state, body_size, page_width, render);
                     }

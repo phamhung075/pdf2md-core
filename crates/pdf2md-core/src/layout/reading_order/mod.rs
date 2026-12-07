@@ -37,6 +37,9 @@ mod structure;
 pub(crate) use structure::*;
 mod doc_blocks;
 pub use doc_blocks::*;
+mod wrap_join;
+pub(crate) use wrap_join::*;
+mod wrap_join_text;
 
 use serde::{Deserialize, Serialize};
 use crate::layout::glyph_stream::Span;
@@ -170,6 +173,16 @@ pub(crate) struct ListRunState {
     /// The heading accepted for the immediately preceding visual line, cleared
     /// by any body/list line so only a directly-adjacent translation matches.
     last_heading: Option<HeadingLine>,
+    /// The last body line written, for the geometric wrap join (`wrap_join`).
+    wrap: Option<WrapEdge>,
+    /// Right margin of the current column context (`begin_column`).
+    measure: f64,
+    /// Whether `measure` is a margin shared by several lines (`wrap_join`).
+    measure_confirmed: bool,
+    /// `(right edge, size)` of the running-text lines behind `measure`.
+    column_edges: Vec<(f64, f64)>,
+    /// Body leading of the current column context (`begin_column`).
+    body_pitch: Option<f64>,
 }
 
 #[cfg(test)]
@@ -200,3 +213,6 @@ mod zone_tests;
 
 #[cfg(test)]
 mod band_repair_tests;
+
+#[cfg(test)]
+mod wrap_join_tests;
