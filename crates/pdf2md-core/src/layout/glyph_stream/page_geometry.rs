@@ -85,6 +85,11 @@ pub(crate) fn page_display_size(doc: &Document, page_id: ObjectId) -> (Mtx, f64,
     }
 }
 
+/// Largest offset between the two copies of an overstruck (faux-bold) run, as
+/// a fraction of the font size, with an absolute floor in points for small text.
+const OVERSTRIKE_MAX_SHIFT_EM: f64 = 0.2;
+const OVERSTRIKE_MIN_SHIFT_PT: f64 = 0.75;
+
 /// Group consecutive spans into runs by device baseline y, preserving
 /// stream order, then merge adjacent same-visual-line runs and sort lines
 /// top-to-bottom. This is the line model used both for the plain text renderer
@@ -134,15 +139,17 @@ pub fn build_lines(spans: &[Span]) -> Vec<Vec<Span>> {
 
         // Deduplicate overstrike / shadow spans (faux-bolding):
         // In many PDFs (invoices, pay slips, forms), bold text is created by drawing identical
-        // glyphs twice at the same or micro-shifted coordinates (dx <= 0.75 pt or 0.2 * size).
+        // glyphs twice at the same or micro-shifted coordinates. The shift is the same
+        // small fraction of the em in either direction (a shadow is offset diagonally),
+        // far below the pitch separating identical text on adjacent lines or cells.
         let mut deduped: Vec<Span> = Vec::with_capacity(line.len());
         for span in line.drain(..) {
             let is_duplicate = if let Some(prev) = deduped.last_mut() {
                 if prev.text == span.text {
                     let dx = (span.x - prev.x).abs();
                     let dy = (span.y - prev.y).abs();
-                    let max_dx = (0.2 * span.size).max(0.75);
-                    if dx <= max_dx && dy <= 0.75 {
+                    let max_shift = (OVERSTRIKE_MAX_SHIFT_EM * span.size).max(OVERSTRIKE_MIN_SHIFT_PT);
+                    if dx <= max_shift && dy <= max_shift {
                         prev.is_bold = true;
                         true
                     } else {

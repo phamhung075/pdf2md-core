@@ -154,6 +154,7 @@ use super::*;
                 &mut seen,
                 &mut budget,
                 &mut cache,
+                PaintState::page(),
             );
             (walk.spans, walk.underline_segs)
         };

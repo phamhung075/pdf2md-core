@@ -174,6 +174,8 @@ pub(super) fn furniture_block_line_key(line: &str) -> String {
 ///    keeps two blocks distinct;
 ///  * the block is bounded in size and must carry running-title text, so large
 ///    data tables and image lines are never candidates;
+///  * a block that also recurs `BLOCK_MIN_PAGES` times away from the page
+///    edges (a figure attribution repeated under every chart) is content;
 ///  * only the first occurrence survives, and a page is never emptied.
 pub(super) fn collapse_repeated_furniture_blocks(page_md: &mut [(u32, String)]) {
     use std::collections::{HashMap, HashSet};
@@ -235,6 +237,9 @@ pub(super) fn collapse_repeated_furniture_blocks(page_md: &mut [(u32, String)]) 
 
     let mut first_page: HashMap<String, u32> = HashMap::new();
     let mut page_count: HashMap<String, u32> = HashMap::new();
+    // Occurrences away from the page edges: a block that also recurs in the
+    // body (a figure attribution under every chart) is content, not furniture.
+    let mut body_count: HashMap<String, u32> = HashMap::new();
     for (i, blocks) in pages.iter().enumerate() {
         // A page with too few blocks to carry a body is content, not furniture.
         if blocks.len() <= 2 * BLOCK_BAND {
@@ -244,7 +249,11 @@ pub(super) fn collapse_repeated_furniture_blocks(page_md: &mut [(u32, String)]) 
         let n = blocks.len();
         let mut seen_here: HashSet<String> = HashSet::new();
         for (bi, b) in blocks.iter().enumerate() {
-            if !is_candidate(b) || !(bi < BLOCK_BAND || bi + BLOCK_BAND >= n) {
+            if !is_candidate(b) {
+                continue;
+            }
+            if !(bi < BLOCK_BAND || bi + BLOCK_BAND >= n) {
+                *body_count.entry(key_of(b)).or_insert(0) += 1;
                 continue;
             }
             let key = key_of(b);
@@ -259,7 +268,7 @@ pub(super) fn collapse_repeated_furniture_blocks(page_md: &mut [(u32, String)]) 
     }
     let repeated: HashSet<String> = page_count
         .into_iter()
-        .filter(|(_, c)| *c >= BLOCK_MIN_PAGES)
+        .filter(|(k, c)| *c >= BLOCK_MIN_PAGES && body_count.get(k).copied().unwrap_or(0) < BLOCK_MIN_PAGES)
         .map(|(k, _)| k)
         .collect();
     if repeated.is_empty() {
@@ -323,9 +332,15 @@ pub(super) fn collapse_repeated_furniture_blocks(page_md: &mut [(u32, String)]) 
 }
 
 /// Tag blocks whose text repeats near the top/bottom of >= 3 pages as running
-/// headers/footers. Operates purely on the structured block list.
+/// headers/footers, unless it also repeats >= 3 times in the page bodies.
+/// Operates purely on the structured block list.
 pub(super) fn tag_running_furniture(blocks: &mut [layout::DocBlock]) {
     use std::collections::HashMap;
+    // Repeats in a page's top/bottom band before a line counts as furniture;
+    // repeats in the body (between the bands) that make it content instead.
+    const MIN_REPEATS: usize = 3;
+    const HEADER_BAND_FRAC: f64 = 0.9;
+    const FOOTER_BAND_FRAC: f64 = 0.1;
     let mut page_span: HashMap<usize, (f64, f64)> = HashMap::new();
     for b in blocks.iter() {
         let e = page_span
@@ -337,6 +352,7 @@ pub(super) fn tag_running_furniture(blocks: &mut [layout::DocBlock]) {
     let norm = |t: &str| -> String { furniture_line_key(t) };
     let mut header_counts: HashMap<String, usize> = HashMap::new();
     let mut footer_counts: HashMap<String, usize> = HashMap::new();
+    let mut body_counts: HashMap<String, usize> = HashMap::new();
     for b in blocks.iter() {
         if b.kind != "body" && b.kind != "list" && b.kind != "heading" {
             continue;
@@ -360,10 +376,12 @@ pub(super) fn tag_running_furniture(blocks: &mut [layout::DocBlock]) {
             let span = (hi - lo).abs().max(1.0);
             let top_frac = ((b.y0.max(b.y1)) - lo) / span;
             let bottom_frac = ((b.y0.min(b.y1)) - lo) / span;
-            if top_frac > 0.9 {
+            if top_frac > HEADER_BAND_FRAC {
                 *header_counts.entry(n).or_insert(0) += 1;
-            } else if bottom_frac < 0.1 {
+            } else if bottom_frac < FOOTER_BAND_FRAC {
                 *footer_counts.entry(n).or_insert(0) += 1;
+            } else {
+                *body_counts.entry(n).or_insert(0) += 1;
             }
         }
     }
@@ -382,9 +400,14 @@ pub(super) fn tag_running_furniture(blocks: &mut [layout::DocBlock]) {
             let span = (hi - lo).abs().max(1.0);
             let top_frac = ((b.y0.max(b.y1)) - lo) / span;
             let bottom_frac = ((b.y0.min(b.y1)) - lo) / span;
-            if top_frac > 0.9 && header_counts.get(&n).copied().unwrap_or(0) >= 3 {
+            // A line repeated in the body as well (a figure attribution under
+            // every chart) is content, wherever its last occurrence sits.
+            if body_counts.get(&n).copied().unwrap_or(0) >= MIN_REPEATS {
+                continue;
+            }
+            if top_frac > HEADER_BAND_FRAC && header_counts.get(&n).copied().unwrap_or(0) >= MIN_REPEATS {
                 b.kind = "header".to_string();
-            } else if bottom_frac < 0.1 && footer_counts.get(&n).copied().unwrap_or(0) >= 3 {
+            } else if bottom_frac < FOOTER_BAND_FRAC && footer_counts.get(&n).copied().unwrap_or(0) >= MIN_REPEATS {
                 b.kind = "footer".to_string();
             }
         }

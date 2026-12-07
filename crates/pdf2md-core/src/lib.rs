@@ -122,6 +122,10 @@ mod regression_tests_part7;
 #[cfg(test)]
 mod regression_tests_part8;
 #[cfg(test)]
+mod regression_tests_layered_copy;
+#[cfg(test)]
+mod regression_tests_repeated_caption;
+#[cfg(test)]
 mod glyph_counts_tests;
 #[cfg(test)]
 mod robustness_repro_fixtures;

@@ -91,6 +91,7 @@ pub(super) fn walk_glyphs(
     text_ops_seen: &mut bool,
     budget: &mut GlyphBudget,
     font_cache: &mut HashMap<usize, Vec<GlyphFontInfo>>,
+    paint_state: PaintState,
 ) -> GlyphWalk {
     // Font table for this frame, cached by the resource chain's head pointer so
     // a repeated form does not re-resolve its codecs/widths on every `Do`.
@@ -131,6 +132,8 @@ pub(super) fn walk_glyphs(
     let mut cell_rects: Vec<(f64, f64, f64, f64)> = Vec::new();
     let mut path_pts: Vec<(f64, f64)> = Vec::new();
     let mut path_start: Option<(f64, f64)> = None;
+    // White-outs painted over earlier text (see `occlusion`).
+    let mut paint = PaintTracker::new(paint_state);
 
     for op in ops {
         if budget.ops_left == 0 {
@@ -138,6 +141,7 @@ pub(super) fn walk_glyphs(
             break;
         }
         budget.ops_left -= 1;
+        paint.observe(doc, chain, op, &ctm, spans.len());
         match op.operator.as_str() {
             "q" => ctm_stack.push(ctm),
             "Q" => {
@@ -433,27 +437,14 @@ pub(super) fn walk_glyphs(
                     text_ops_seen,
                     budget,
                     font_cache,
+                    paint.state(),
                 );
                 if id.is_some() {
                     form_path.pop();
                 }
-                match clip {
-                    Some((x0, y0, x1, y1)) => {
-                        // `/BBox` clips the form's painted content; keep only
-                        // spans whose baseline falls inside it (1 pt slack).
-                        const SLACK: f64 = 1.0;
-                        for s in sub.spans {
-                            if s.x >= x0 - SLACK
-                                && s.x <= x1 + SLACK
-                                && s.y >= y0 - SLACK
-                                && s.y <= y1 + SLACK
-                            {
-                                spans.push(s);
-                            }
-                        }
-                    }
-                    None => spans.extend(sub.spans),
-                }
+                // `/BBox` clips the form's painted content: keep only spans
+                // whose baseline falls inside it, and clip its white-outs.
+                merge_form(&mut spans, &mut paint.occluders, sub.spans, sub.occluders, clip);
                 underline_segs.extend(sub.underline_segs);
                 vertical_segs.extend(sub.vertical_segs);
                 cell_rects.extend(sub.cell_rects);
@@ -466,6 +457,7 @@ pub(super) fn walk_glyphs(
 
     GlyphWalk {
         spans,
+        occluders: paint.occluders,
         underline_segs,
         vertical_segs,
         cell_rects,

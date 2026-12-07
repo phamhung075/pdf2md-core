@@ -20,6 +20,8 @@ mod signals;
 pub(crate) use signals::*;
 mod extract;
 pub use extract::*;
+mod occlusion;
+use occlusion::*;
 
 use std::collections::HashMap;
 
@@ -161,6 +163,8 @@ struct GlyphBudget {
 /// rotate it upright.
 struct GlyphWalk {
     spans: Vec<Span>,
+    /// Opaque white-outs, each hiding the earlier spans it covers.
+    occluders: Vec<Occluder>,
     underline_segs: Vec<(f64, f64, f64)>,
     vertical_segs: Vec<(f64, f64, f64)>,
     /// Drawn axis-aligned cell rectangles `(x0, y0, x1, y1)`, the raw material

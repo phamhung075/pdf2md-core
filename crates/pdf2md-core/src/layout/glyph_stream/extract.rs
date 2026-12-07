@@ -58,15 +58,20 @@ fn extract_glyph_prefix(doc: &Document, page_id: ObjectId) -> Result<GlyphPrefix
         &mut text_ops_seen,
         &mut budget,
         &mut font_cache,
+        PaintState::page(),
     );
     let GlyphWalk {
-        spans,
+        mut spans,
+        occluders,
         underline_segs,
         vertical_segs,
         cell_rects,
         vertical_up_chars,
         vertical_down_chars,
     } = walk;
+    // Text a later opaque white-out paints over is invisible: drop it before
+    // any line building (a chart exported twice, first copy whited out).
+    drop_occluded(&mut spans, &occluders);
     Ok(GlyphPrefix {
         spans,
         underline_segs,
