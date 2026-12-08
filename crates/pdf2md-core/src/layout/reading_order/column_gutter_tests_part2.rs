@@ -161,3 +161,50 @@ fn stream_boundary_under_running_header_opens_one_paragraph() {
     assert!(plain.contains("Running header\n\nlft0q"), "one blank line after the header:\n{plain:?}");
     assert_column_order(&plain, &tags("lft", rows), &tags("mid", rows));
 }
+
+/// A line drawn as abutting two-glyph kerning fragments (no white between
+/// them), as a producer that kerns every pair writes a display heading.
+fn kerned_fragments(text: &str, x0: f64, y: f64, size: f64) -> Vec<Span> {
+    let chars: Vec<char> = text.chars().collect();
+    let mut x = x0;
+    chars
+        .chunks(2)
+        .map(|c| {
+            let s = word(&c.iter().collect::<String>(), x, y, size);
+            x += s.advance;
+            s
+        })
+        .collect()
+}
+
+/// IRS Data Book page 82: a running title and a 20pt heading above two
+/// staggered columns both cross the column gutter with no white at it. They
+/// are full-width rows. The projection fallback counted them as crossing rows
+/// when it chose the gutter, then cut them at it anyway, so the heading read
+/// `Chief Counsels for t` ... `he Internal Revenue Service`.
+#[test]
+fn rows_crossing_the_projection_gutter_without_white_stay_whole() {
+    const TITLE: &str = "Internal Revenue Service Data Book, 2023";
+    const HEADING: &str = "Chief Counsels for the Internal Revenue Service";
+    let mut lines = vec![
+        kerned_fragments(TITLE, 100.0, 760.0, BODY),
+        kerned_fragments(HEADING, 36.0, 730.0, 2.0 * BODY),
+    ];
+    let rows = 8;
+    for i in 0..rows {
+        let y = 700.0 - i as f64 * PITCH;
+        lines.push(ragged(&[&format!("lft{i}q"), "deux", "trois", "quatre"], 36.0, y));
+        // Staggered baselines: no row pairs a left line with a right line.
+        lines.push(ragged(&[&format!("rgt{i}q"), "des", "mots", "ici"], 260.0, y - 0.5 * PITCH));
+    }
+    let streams = page_read_order(&lines);
+    let rows_text: Vec<String> = streams
+        .iter()
+        .flat_map(|s| s.iter())
+        .map(|row| row.iter().map(|s| s.text.as_str()).collect())
+        .collect();
+    assert!(rows_text.iter().any(|r| r == HEADING), "heading cut at the gutter: {rows_text:?}");
+    assert!(rows_text.iter().any(|r| r == TITLE), "title cut at the gutter: {rows_text:?}");
+    let pos = |t: &str| rows_text.iter().position(|r| r.starts_with(t)).expect(t);
+    assert!(pos("lft0q") < pos("lft7q") && pos("lft7q") < pos("rgt0q"), "columns not read in order: {rows_text:?}");
+}

@@ -253,9 +253,8 @@ pub(super) fn walk_glyphs(
                     }
                     let w = width.width(bytes).unwrap_or(500.0 * bytes.len() as f64);
                     let adv = if tc != 0.0 || tw != 0.0 || (tz - 100.0).abs() >= 1e-4 {
-                        let space_count = bytes.iter().filter(|&&b| b == b' ').count() as f64;
-                        let char_count = bytes.len() as f64;
-                        ((w / 1000.0 * tfs) + tc * char_count + tw * space_count) * (tz / 100.0)
+                        ((w / 1000.0 * tfs) + spacing_text_units(codec, bytes, tc, tw))
+                            * (tz / 100.0)
                     } else {
                         w / 1000.0 * tfs
                     };
@@ -301,9 +300,7 @@ pub(super) fn walk_glyphs(
                             }
                             let w = width.width(bytes).unwrap_or(500.0);
                             let item_adv = if (tc != 0.0 || tw != 0.0) && tfs > 0.0 {
-                                let space_count = bytes.iter().filter(|&&b| b == b' ').count() as f64;
-                                let char_count = bytes.len() as f64;
-                                w + (tc * char_count + tw * space_count) / tfs * 1000.0
+                                w + spacing_text_units(codec, bytes, tc, tw) / tfs * 1000.0
                             } else {
                                 w
                             };

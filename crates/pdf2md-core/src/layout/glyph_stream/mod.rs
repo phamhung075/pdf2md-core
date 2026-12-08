@@ -28,6 +28,8 @@ mod occlusion;
 use occlusion::*;
 mod ink;
 pub use ink::InkBox;
+mod tracking;
+use tracking::*;
 use ink::InkTracker;
 
 use std::collections::HashMap;

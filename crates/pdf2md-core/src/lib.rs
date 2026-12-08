@@ -154,6 +154,8 @@ mod text_gstate_fixture;
 #[cfg(test)]
 mod regression_tests_text_gstate;
 #[cfg(test)]
+mod regression_tests_tracking;
+#[cfg(test)]
 mod cm_fragment_fixture;
 #[cfg(test)]
 mod cm_directory_fixture;

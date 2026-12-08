@@ -6,6 +6,13 @@
 
 use super::*;
 
+/// Minimum white corridor, in ems of a line's size, for the line to count as
+/// split by a candidate gutter rather than crossing it.
+const GUTTER_MIN_EM: f64 = 1.2;
+/// Baseline distance (pt) within which a row counts as the column block's top
+/// or bottom edge row.
+const BLOCK_EDGE_TOL_PT: f64 = 5.0;
+
 /// Detect two columns via vertical projection gutter across the page (handles staggered
 /// lines such as sidebar panels next to body text where baselines do not align).
 pub fn detect_projection_two_columns(lines: &[Vec<Span>]) -> Option<PageColumns> {
@@ -76,45 +83,12 @@ pub fn detect_projection_two_columns(lines: &[Vec<Span>]) -> Option<PageColumns>
                 right_count += 1;
                 min_r_x = min_r_x.min(b.x0);
             } else {
-                let left_spans: Vec<Span> = b.line.iter().filter(|s| s.x + s.advance <= gx).cloned().collect();
-                let right_spans: Vec<Span> = b.line.iter().filter(|s| s.x >= gx).cloned().collect();
-                if !left_spans.is_empty() && !right_spans.is_empty() {
-                    let l_end = left_spans.iter().map(|s| s.x + s.advance).fold(f64::NEG_INFINITY, f64::max);
-                    let r_start = right_spans.iter().map(|s| s.x).fold(f64::INFINITY, f64::min);
-                    // A non-whitespace span that *straddles* the candidate
-                    // gutter (`s.x < gx < s.x + advance`) satisfies neither the
-                    // left (`end <= gx`) nor the right (`x >= gx`) filter, so it
-                    // is absent from both and `r_start - l_end` reports a wide
-                    // apparent white corridor that the straddling run actually
-                    // fills. Producers routinely split one word across several
-                    // `Tj` runs (`L|e statut et le r|égim|e`, `c|our|s`), so on a
-                    // centered single-column line this manufactures a phantom
-                    // page gutter: `detect_projection_two_columns` then reads
-                    // the page as two columns and emits each line's tail after
-                    // every line's head. Subtract the straddlers' ink and accept
-                    // the gutter only when real whitespace of gutter width is
-                    // left over. A short straddler genuinely sitting between two
-                    // columns (the invoice `Z` regression) leaves enough gap to
-                    // still count as a split.
-                    let covered: f64 = b
-                        .line
-                        .iter()
-                        .filter(|s| {
-                            !s.text.trim().is_empty() && s.x < gx && s.x + s.advance > gx
-                        })
-                        .map(|s| {
-                            let lo = s.x.max(l_end);
-                            let hi = (s.x + s.advance).min(r_start);
-                            (hi - lo).max(0.0)
-                        })
-                        .sum();
-                    if r_start - l_end - covered >= 1.2 * b.size {
-                        left_count += 1;
-                        right_count += 1;
-                        max_l_x = max_l_x.max(l_end);
-                        min_r_x = min_r_x.min(r_start);
-                        continue;
-                    }
+                if let Some((l_end, r_start)) = gutter_corridor(&b.line, gx, b.size) {
+                    left_count += 1;
+                    right_count += 1;
+                    max_l_x = max_l_x.max(l_end);
+                    min_r_x = min_r_x.min(r_start);
+                    continue;
                 }
                 crossing_count += 1;
             }
@@ -160,16 +134,23 @@ pub fn detect_projection_two_columns(lines: &[Vec<Span>]) -> Option<PageColumns>
             // the band path, kept it. The complement filter is total: every
             // span lands in exactly one side, and a straddler follows the side
             // its box leans to (it is kept whole instead of vanishing).
+            let at_block_edge = b.y >= col_top - BLOCK_EDGE_TOL_PT || b.y <= col_bottom + BLOCK_EDGE_TOL_PT;
             let left_spans: Vec<Span> = b.line.iter().filter(|s| s.x + s.advance <= gx).cloned().collect();
             let right_spans: Vec<Span> = b.line.iter().filter(|s| s.x + s.advance > gx).cloned().collect();
-            if !left_spans.is_empty() && !right_spans.is_empty() {
+            // A row above or below the block that leaves no gutter-wide white
+            // at `gx` is a full-width row (the gutter scan above counted it as
+            // crossing): a heading drawn as abutting kerning fragments must not
+            // be cut at the gutter (IRS Data Book `Chief Counsels for t|he`).
+            let crosses_without_white =
+                at_block_edge && gutter_corridor(&b.line, gx, b.size).is_none();
+            if !left_spans.is_empty() && !right_spans.is_empty() && !crosses_without_white {
                 left.push((b.y, left_spans));
                 right.push((b.y, right_spans));
                 continue;
             }
-            if b.y >= col_top - 5.0 {
+            if b.y >= col_top - BLOCK_EDGE_TOL_PT {
                 top_full.push(b.line);
-            } else if b.y <= col_bottom + 5.0 {
+            } else if b.y <= col_bottom + BLOCK_EDGE_TOL_PT {
                 bottom_full.push(b.line);
             } else {
                 // A mid-block row that cannot be split into two non-empty
@@ -211,6 +192,42 @@ pub fn detect_projection_two_columns(lines: &[Vec<Span>]) -> Option<PageColumns>
         right: right.into_iter().map(|(_, v)| v).collect(),
         bottom_full,
     })
+}
+
+/// The white corridor a line leaves at candidate gutter `gx`, as `(left ink
+/// end, right ink start)`, when it is at least gutter-wide (`1.2em` of the
+/// line's size); `None` when the line's ink crosses `gx` without one.
+///
+/// A non-whitespace span that *straddles* `gx` (`s.x < gx < s.x + advance`)
+/// satisfies neither the left (`end <= gx`) nor the right (`x >= gx`) filter,
+/// so it is absent from both and `r_start - l_end` reports a wide apparent
+/// white corridor that the straddling run actually fills. Producers routinely
+/// split one word across several `Tj` runs (`L|e statut et le r|égim|e`,
+/// `c|our|s`), so on a centered single-column line this manufactured a phantom
+/// page gutter. The straddlers' ink is subtracted and the gutter is accepted
+/// only when real whitespace of gutter width is left over. A short straddler
+/// genuinely sitting between two columns (the invoice `Z` regression) leaves
+/// enough gap to still count as a split.
+fn gutter_corridor(line: &[Span], gx: f64, size: f64) -> Option<(f64, f64)> {
+    let l_end = line
+        .iter()
+        .filter(|s| s.x + s.advance <= gx)
+        .map(|s| s.x + s.advance)
+        .fold(f64::NEG_INFINITY, f64::max);
+    let r_start = line.iter().filter(|s| s.x >= gx).map(|s| s.x).fold(f64::INFINITY, f64::min);
+    if !l_end.is_finite() || !r_start.is_finite() {
+        return None;
+    }
+    let covered: f64 = line
+        .iter()
+        .filter(|s| !s.text.trim().is_empty() && s.x < gx && s.x + s.advance > gx)
+        .map(|s| {
+            let lo = s.x.max(l_end);
+            let hi = (s.x + s.advance).min(r_start);
+            (hi - lo).max(0.0)
+        })
+        .sum();
+    (r_start - l_end - covered >= GUTTER_MIN_EM * size).then_some((l_end, r_start))
 }
 
 /// Same gate as [`prose_beside_grid`], but additionally requires the non-clean

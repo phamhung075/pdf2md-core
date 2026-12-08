@@ -261,6 +261,24 @@ pub(crate) fn push_span(
     style: (bool, bool),
     spans: &mut Vec<Span>,
 ) -> Option<i8> {
+    let hscale = tm.h_scale() * ctm.h_scale();
+    let eff_a = ctm.a * tm.a + ctm.c * tm.b;
+    let eff_b = ctm.b * tm.a + ctm.d * tm.b;
+    let is_vertical = eff_b.abs() > 0.7 * hscale && eff_a.abs() < 0.3 * hscale;
+    // A two-glyph run whose `Tc` is word-sized: emit each glyph at its own
+    // position, so the line pass can tell a word space from letter spacing.
+    if let Some(cut) = word_spaced_pair_split(codec, bytes, tc, hz, tfs * width.em_scale())
+        .filter(|_| !is_vertical)
+    {
+        let (first, second) = bytes.split_at(cut);
+        let first_adv = width.width(first).unwrap_or(NO_METRICS_ADVANCE)
+            + spacing_text_units(codec, first, tc, tw) / tfs * 1000.0;
+        let a = push_span(codec, width, first, em_offset, tm, ctm, tfs, hz, tc, tw, style, spans);
+        let b = push_span(
+            codec, width, second, em_offset + first_adv, tm, ctm, tfs, hz, tc, tw, style, spans,
+        );
+        return a.or(b);
+    }
     let mut text = String::new();
     // Raw decode: keep private-use code points so the span geometry and table
     // detection below see exactly the pre-mapping bytes. `normalize_decoded_text`
@@ -270,7 +288,6 @@ pub(crate) fn push_span(
     if text.is_empty() {
         return None;
     }
-    let hscale = tm.h_scale() * ctm.h_scale();
     // `Tz` scales the horizontal glyph displacement (PDF 32000-1 §9.3.3); the
     // shell walker already folds it into the text matrix it advances, so without
     // it here `span.advance` overshoots the run's rendered right edge by
@@ -289,24 +306,15 @@ pub(crate) fn push_span(
         .unwrap_or_else(|| {
             // No metrics: assume a typical letter advance (~0.5 em) so the
             // gap detector still separates words reasonably.
-            0.5 * size * hz
+            NO_METRICS_ADVANCE / 1000.0 * size * hz
         });
     // Text-matrix advance of this run including `Tc`/`Tw`, in the same device
     // units as `span.x`. `Tc`/`Tw` are added after every code and are *not*
     // part of the glyph outline width, so a TJ run split mid-word would look
-    // like it stops short of the next fragment and get a spurious space.
-    //
-    // Count *decoded characters*, not raw bytes: a 2-byte CID / Identity-H /
-    // UTF-16 font has `bytes.len() == 2 * glyphs`, and counting bytes inflated
-    // the `Tc` term by 2x. That made `word_advance` overshoot the run's true
-    // right edge, so the residual gap to the next run was under-measured and
-    // real inter-word spaces were dropped (`de`+`la` -> `dela`, D2).
-    let nchars = text.chars().count() as f64;
-    let nspaces = text.chars().filter(|c| *c == ' ').count() as f64;
-    let word_advance = advance + (tc * nchars + tw * nspaces) * hx;
-    let eff_a = ctm.a * tm.a + ctm.c * tm.b;
-    let eff_b = ctm.b * tm.a + ctm.d * tm.b;
-    let is_vertical = eff_b.abs() > 0.7 * hscale && eff_a.abs() < 0.3 * hscale;
+    // like it stops short of the next fragment and get a spurious space. The
+    // walker advances its text matrix by the same [`spacing_text_units`] term, so
+    // the two agree on where the next run starts.
+    let word_advance = advance + spacing_text_units(codec, bytes, tc, tw) * hx;
     spans.push(Span {
         text,
         x,
@@ -324,4 +332,22 @@ pub(crate) fn push_span(
     } else {
         None
     }
+}
+
+/// The `Tc`/`Tw` part of a show-string's horizontal advance, in unscaled text
+/// space units (before `Tz` and the text matrix): `Tc` once per character
+/// *code* and `Tw` once per space code (PDF 32000-1 §9.3.2-§9.3.3).
+///
+/// Codes, not bytes: a two-byte CID / Identity-H font has `bytes.len() == 2 *
+/// codes`, so a byte count doubled `Tc`. In the glyph walker that pushed every
+/// run after a `TJ` kern one `Tc` per glyph too far right, and a tracked CID
+/// running title read `Ser vice Da ta` (IRS Data Book). [`push_span`] and the
+/// walker's text-matrix advance both use this one count, so the gap between
+/// two runs of one word is the producer's kern alone.
+pub(crate) fn spacing_text_units(codec: &Codec, bytes: &[u8], tc: f64, tw: f64) -> f64 {
+    if tc == 0.0 && tw == 0.0 {
+        return 0.0;
+    }
+    let (codes, spaces) = codec.code_metrics(bytes);
+    tc * codes as f64 + tw * spaces as f64
 }

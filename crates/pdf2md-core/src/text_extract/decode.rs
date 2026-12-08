@@ -102,14 +102,34 @@ impl Codec {
     /// space count keeps `Tw` correct for a multi-byte font (a raw `b' '` byte
     /// can be the low byte of any code, not only a space).
     pub(crate) fn code_metrics(&self, bytes: &[u8]) -> (usize, usize) {
+        let (mut codes, mut spaces) = (0usize, 0usize);
+        self.for_each_code(bytes, |_, is_space| {
+            codes += 1;
+            spaces += usize::from(is_space);
+        });
+        (codes, spaces)
+    }
+
+    /// Byte length of every character code in `bytes`, in order, consumed
+    /// exactly as [`Self::decode`] does. A run's glyph geometry needs code
+    /// boundaries: a two-byte CID font cannot be cut at a byte.
+    pub(crate) fn code_lengths(&self, bytes: &[u8]) -> Vec<usize> {
+        let mut lens = Vec::new();
+        self.for_each_code(bytes, |len, _| lens.push(len));
+        lens
+    }
+
+    /// Walk the character codes of `bytes`, reporting each code's byte length
+    /// and whether it maps to a space. The single source of truth for code
+    /// boundaries behind [`Self::code_metrics`] and [`Self::code_lengths`].
+    fn for_each_code(&self, bytes: &[u8], mut f: impl FnMut(usize, bool)) {
         match self {
             Codec::Byte8(t, _) => {
-                let spaces = bytes.iter().filter(|&&b| t.0[b as usize] == 0x20).count();
-                (bytes.len(), spaces)
+                for &b in bytes {
+                    f(1, t.0[b as usize] == 0x20);
+                }
             }
             Codec::CMap(cm, fallback, _) => {
-                let mut codes = 0usize;
-                let mut spaces = 0usize;
                 let mut i = 0usize;
                 while i < bytes.len() {
                     let mut matched = false;
@@ -123,10 +143,7 @@ impl Codec {
                             code = (code << 8) | bytes[i + k] as u32;
                         }
                         if let Some(units) = cm.exact.get(&(len, code)) {
-                            if units.first() == Some(&0x20) {
-                                spaces += 1;
-                            }
-                            codes += 1;
+                            f(n, units.first() == Some(&0x20));
                             i += n;
                             matched = true;
                             break;
@@ -137,26 +154,18 @@ impl Codec {
                             .find(|(rl, lo, hi, _)| *rl == len && code >= *lo && code <= *hi)
                             .map(|(_, lo, _, dst_lo)| dst_lo + (code - lo))
                         {
-                            if dst == 0x20 {
-                                spaces += 1;
-                            }
-                            codes += 1;
+                            f(n, dst == 0x20);
                             i += n;
                             matched = true;
                             break;
                         }
                     }
                     if !matched {
-                        if let Some(t) = fallback {
-                            if t.0[bytes[i] as usize] == 0x20 {
-                                spaces += 1;
-                            }
-                        }
-                        codes += 1;
+                        let is_space = fallback.as_ref().map_or(false, |t| t.0[bytes[i] as usize] == 0x20);
+                        f(1, is_space);
                         i += 1;
                     }
                 }
-                (codes, spaces)
             }
         }
     }

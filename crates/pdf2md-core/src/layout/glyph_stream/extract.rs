@@ -75,6 +75,8 @@ fn extract_glyph_prefix(doc: &Document, page_id: ObjectId) -> Result<GlyphPrefix
     // Text a later opaque white-out paints over is invisible: drop it before
     // any line building (a chart exported twice, first copy whited out).
     drop_occluded(&mut spans, &occluders);
+    // A `Tc` gap that is a word space on its line becomes visible whitespace.
+    resolve_word_spaced_tracking(&mut spans);
     Ok(GlyphPrefix {
         spans,
         underline_segs,
