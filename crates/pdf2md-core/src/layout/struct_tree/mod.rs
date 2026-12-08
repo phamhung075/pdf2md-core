@@ -252,3 +252,5 @@ mod tests;
 mod actual_text_tests;
 #[cfg(test)]
 mod text_gstate_tests;
+#[cfg(test)]
+mod parent_tree_tests;

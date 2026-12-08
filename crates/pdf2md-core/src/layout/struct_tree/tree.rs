@@ -24,6 +24,7 @@
 //! `SIMM_Lieu_Conso_7.2` — to `TD`/`Text`/…).
 
 use super::*;
+use std::collections::HashSet;
 
 /// Locate the `/StructTreeRoot` object id by scanning for its type marker.
 pub(super) fn struct_root_id(doc: &Document) -> Option<ObjectId> {
@@ -177,42 +178,165 @@ pub(super) fn actual_text_of(d: &Dictionary) -> Option<String> {
 }
 
 /// The top-level structure elements for a page (in order), via `/ParentTree`.
+///
+/// The page's `/ParentTree` value is an array indexed by MCID whose items are
+/// each run's *immediate parent* StructElem (ISO 32000 §14.7.4.4), so it lists
+/// a paragraph once per line and a nested `Span` beside its own parent, and
+/// producers (InDesign) often store the array as an indirect object. Walking
+/// every item would re-emit the same marked-content text once per listing, so
+/// the array is dereferenced, repeated references are collapsed (first
+/// occurrence keeps the order) and an element nested inside another listed
+/// element is dropped: walking its ancestor already emits its text.
 pub(super) fn page_elements(doc: &Document, root: &Dictionary, page_id: ObjectId) -> Vec<Object> {
-    let page_index = doc.get_pages().iter().find(|(_, p)| **p == page_id).map(|(i, _)| (*i as i64).saturating_sub(1));
-    if let Some(pi) = page_index {
-        if let Ok(pt) = root.get(b"ParentTree") {
-            if let Some(v) = number_tree_value(doc, pt, pi) {
-                let mut els = Vec::new();
-                if let Some(arr) = v.as_array().ok() {
-                    // Some producers repeat the same StructElem reference in a
-                    // page's ParentTree array (observed with GnuAccounting:
-                    // `33 0 R 33 0 R 33 0 R`, `64 0 R` nine times). The tree
-                    // is malformed but still resolves, and walking an element
-                    // once per duplicate reference re-emits the same
-                    // marked-content text — a multi-line table cell or a
-                    // letterhead ends up duplicated in the markdown. Dedupe by
-                    // object identity (references) / structural form (inline
-                    // dictionaries) while preserving the original order.
-                    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
-                    for it in arr {
-                        let key = match it {
-                            Object::Reference(id) => format!("R{}:{}", id.0, id.1),
-                            _ => format!("{:?}", it),
-                        };
-                        if seen.insert(key) {
-                            els.push(it.clone());
-                        }
-                    }
-                } else {
-                    els.push(v);
-                }
-                if !els.is_empty() {
-                    return els;
+    let Some(pi) = doc.get_pages().iter().find(|(_, p)| **p == page_id).map(|(i, _)| (*i as i64).saturating_sub(1)) else {
+        return Vec::new();
+    };
+    let Some(v) = root.get(b"ParentTree").ok().and_then(|pt| number_tree_value(doc, pt, pi)) else {
+        return Vec::new();
+    };
+    let items = match deref(doc, &v) {
+        Some(Object::Array(arr)) => arr.clone(),
+        Some(_) => return vec![v],
+        None => return Vec::new(),
+    };
+    // Some producers also repeat the same StructElem reference outright
+    // (observed with GnuAccounting: `33 0 R 33 0 R 33 0 R`). Dedupe by object
+    // identity (references) / structural form (inline dictionaries).
+    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let unique: Vec<Object> = items
+        .into_iter()
+        .filter(|it| !matches!(it, Object::Null))
+        .filter(|it| {
+            seen.insert(match it {
+                Object::Reference(id) => format!("R{}:{}", id.0, id.1),
+                _ => format!("{:?}", it),
+            })
+        })
+        .collect();
+    drop_nested_elements(doc, &rolemap(doc, root), unique)
+}
+
+/// Remove every listed element that the walk of another listed element
+/// already emits (see [`collect_covered_refs`]). Two elements that cover each
+/// other (a malformed cycle) are both kept, so a broken tree never loses text.
+fn drop_nested_elements(doc: &Document, roles: &HashMap<Vec<u8>, Vec<u8>>, elems: Vec<Object>) -> Vec<Object> {
+    let ids: Vec<Option<ObjectId>> = elems.iter().map(|e| e.as_reference().ok()).collect();
+    let covered: Vec<HashSet<ObjectId>> = elems
+        .iter()
+        .map(|e| {
+            let mut out = HashSet::new();
+            if let Some(d) = as_dict(doc, e) {
+                if let Ok(k) = d.get(b"K") {
+                    let role = standard_role(get_name(d, b"S").unwrap_or(b""), roles);
+                    let mut walk = CoverWalk { doc, roles, out: &mut out, expanded: HashSet::new() };
+                    walk.kids(k, &role, 0);
                 }
             }
+            out
+        })
+        .collect();
+    let is_nested = |i: usize| -> bool {
+        let Some(id) = ids[i] else { return false };
+        (0..elems.len()).any(|j| {
+            j != i && covered[j].contains(&id) && !ids[j].map_or(false, |jid| covered[i].contains(&jid))
+        })
+    };
+    let keep: Vec<bool> = (0..elems.len()).map(|i| !is_nested(i)).collect();
+    elems.into_iter().zip(keep).filter_map(|(e, k)| k.then_some(e)).collect()
+}
+
+/// Collects the indirect StructElems whose whole text the render walk
+/// (`render::walk`) of an ancestor emits. A container is walked, a block role
+/// (`P`, `H*`, `LI`, `Figure`, …) gathers its whole subtree, but a `Table`
+/// rendered as GFM keeps only `TD`/`TH` cells under a `TR`, dropping a
+/// `Caption`, other non-cell children and every `TH` row but the last. So
+/// under a walked `Table` only `TD` cells count as covered; anything else
+/// listed in the ParentTree is still walked on its own (a possible repeat,
+/// never a loss). `expanded` makes each reference expand once (the cycle
+/// guard) and the walk is bounded by [`MAX_STRUCT_TREE_DEPTH`].
+struct CoverWalk<'a> {
+    doc: &'a Document,
+    roles: &'a HashMap<Vec<u8>, Vec<u8>>,
+    out: &'a mut HashSet<ObjectId>,
+    expanded: HashSet<ObjectId>,
+}
+
+/// How `render::walk` treats the children of a node.
+#[derive(Clone, Copy, PartialEq)]
+enum CoverScope {
+    /// A container: each child is rendered by its own role.
+    Walk,
+    /// A block role: every descendant's text is gathered.
+    Gather,
+    /// Inside a `Table`, outside any `TR`: nothing here is emitted directly.
+    Table,
+    /// A direct child of a table `TR`: only a `TD` cell is emitted whole.
+    Row,
+}
+
+/// Roles whose `render::walk` arm gathers the whole subtree's text (the
+/// exact role lists of its block arms).
+const GATHER_ROLES: &[&[u8]] = &[
+    b"H", b"H1", b"H2", b"H3", b"H4", b"H5", b"H6", b"P", b"Text", b"Span", b"Lbl", b"Note", b"Quote", b"BlockQuote", b"Sidebar", b"LI", b"Figure", b"Fig",
+];
+
+/// The scope a node of standard role `role` gives its children when the node
+/// itself is reached from a walked container.
+fn walked_scope(role: &[u8]) -> CoverScope {
+    if role == b"Table" {
+        CoverScope::Table
+    } else if GATHER_ROLES.contains(&role) {
+        CoverScope::Gather
+    } else {
+        CoverScope::Walk
+    }
+}
+
+impl CoverWalk<'_> {
+    /// Walk the `/K` operand of a listed element whose standard role is `role`.
+    fn kids(&mut self, k: &Object, role: &[u8], depth: usize) {
+        self.visit(k, role, walked_scope(role), depth);
+    }
+
+    fn visit(&mut self, obj: &Object, parent_role: &[u8], scope: CoverScope, depth: usize) {
+        if depth >= MAX_STRUCT_TREE_DEPTH {
+            return;
+        }
+        if let Object::Reference(id) = obj {
+            if !self.expanded.insert(*id) {
+                return;
+            }
+        }
+        match deref(self.doc, obj) {
+            Some(Object::Array(items)) => {
+                for it in items {
+                    self.visit(it, parent_role, scope, depth + 1);
+                }
+            }
+            Some(Object::Dictionary(d)) if d.get(b"MCID").is_err() => {
+                // Same inheritance as `parse_nodes_rec`: an element without
+                // `/S` takes its parent's role.
+                let own = standard_role(get_name(d, b"S").unwrap_or(b""), self.roles);
+                let role = if own.is_empty() { parent_role.to_vec() } else { own };
+                // (is this node's text emitted, scope for its children)
+                let (emitted, next) = match scope {
+                    CoverScope::Walk => (true, walked_scope(&role)),
+                    CoverScope::Gather => (true, CoverScope::Gather),
+                    CoverScope::Table if role == b"TR" => (false, CoverScope::Row),
+                    CoverScope::Table => (false, CoverScope::Table),
+                    CoverScope::Row if role == b"TD" => (true, CoverScope::Gather),
+                    CoverScope::Row => return,
+                };
+                if let (true, Object::Reference(id)) = (emitted, obj) {
+                    self.out.insert(*id);
+                }
+                if let Ok(k) = d.get(b"K") {
+                    self.visit(k, &role, next, depth + 1);
+                }
+            }
+            _ => {}
         }
     }
-    Vec::new()
 }
 
 /// Look up a key in a PDF number tree (`/Nums` leaves with optional `/Kids`).
