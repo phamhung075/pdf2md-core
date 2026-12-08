@@ -122,7 +122,7 @@ pub fn render_math(
     drop_furniture: bool,
     page_width: Option<f64>,
 ) -> String {
-    let body_size = crate::layout::reading_order::body_size_for(lines);
+    let body_size = crate::layout::reading_order::render_body_size_for(lines);
     let streams = crate::layout::reading_order::page_read_order(lines);
     if streams.len() == 1 {
         return render_math_stream(&streams[0], bars, page_height, drop_furniture, body_size, page_width);

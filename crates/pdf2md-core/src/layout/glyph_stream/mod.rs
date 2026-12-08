@@ -23,6 +23,8 @@ use actual_text_span::apply_actual_text;
 mod signals;
 pub(crate) use signals::*;
 mod extract;
+mod region_render;
+use region_render::*;
 pub use extract::*;
 mod occlusion;
 use occlusion::*;

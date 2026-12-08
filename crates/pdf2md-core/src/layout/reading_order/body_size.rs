@@ -108,3 +108,31 @@ pub(crate) fn body_size_for(lines: &[Vec<Span>]) -> f64 {
 // `layout::semantic::detect_list_item`'s marker checks (bullets, checkboxes,
 // ordered markers), adapted to slice the marker off a `Span` line instead of
 // a `TextLine`'s first `TextWord`.
+
+thread_local! {
+    /// Body size of the whole page while its side-by-side regions render.
+    static PAGE_BODY_SIZE: std::cell::Cell<Option<f64>> = const { std::cell::Cell::new(None) };
+}
+
+/// Restores the previous page body size when dropped.
+pub(crate) struct PageBodySizeScope(Option<f64>);
+
+impl Drop for PageBodySizeScope {
+    fn drop(&mut self) {
+        PAGE_BODY_SIZE.with(|c| c.set(self.0));
+    }
+}
+
+/// Make the renderers measure headings against the whole page's body size
+/// while one region of it (a side of a side-by-side band) renders: a region
+/// holding a few bold names or a short table must not promote them to headings
+/// only because the page's running text sits in another region.
+pub(crate) fn scope_page_body_size(size: f64) -> PageBodySizeScope {
+    PageBodySizeScope(PAGE_BODY_SIZE.with(|c| c.replace(Some(size))))
+}
+
+/// The body size a renderer classifies headings and paragraphs against: the
+/// page's, while a region of it renders, else the lines' own.
+pub(crate) fn render_body_size_for(lines: &[Vec<Span>]) -> f64 {
+    PAGE_BODY_SIZE.with(|c| c.get()).unwrap_or_else(|| body_size_for(lines))
+}

@@ -188,7 +188,7 @@ pub fn render_cluster(lines: &[Vec<Span>], page_width: Option<f64>) -> String {
         return String::new();
     }
 
-    let body_size = body_size_for(lines);
+    let body_size = render_body_size_for(lines);
     let mut list_state = ListRunState::default();
     list_state.begin_column(lines);
     let mut out = String::new();
@@ -218,7 +218,7 @@ pub fn render_human_order(lines: &[Vec<Span>], page_height: f64, drop_furniture:
             .collect();
         return render_cluster(&keep, page_width);
     }
-    let body_size = body_size_for(lines);
+    let body_size = render_body_size_for(lines);
     let mut out = String::new();
     for (ci, stream) in streams.iter().enumerate() {
         if ci > 0 && !out.is_empty() {

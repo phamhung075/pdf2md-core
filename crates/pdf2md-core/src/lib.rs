@@ -158,6 +158,14 @@ mod regression_tests_text_gstate;
 #[cfg(test)]
 mod regression_tests_tracking;
 #[cfg(test)]
+mod regression_tests_side_by_side;
+#[cfg(test)]
+mod regression_tests_side_by_side_edges;
+#[cfg(test)]
+mod regression_tests_side_by_side_prose;
+#[cfg(test)]
+mod regression_tests_side_by_side_refine;
+#[cfg(test)]
 mod cm_fragment_fixture;
 #[cfg(test)]
 mod cm_directory_fixture;

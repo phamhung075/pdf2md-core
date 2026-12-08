@@ -264,179 +264,18 @@ pub fn extract_page_glyphs(
             eprintln!("Line {}: {}", i, txt);
         }
     }
-    let mut hits = if detect_tables {
-        find_tables(&lines)
-    } else {
-        Vec::new()
+    let ctx = RegionCtx {
+        detect_tables,
+        detect_layout,
+        detect_math,
+        vertical_segs: &vertical_segs,
+        underline_segs: &underline_segs,
+        cell_rects: &cell_rects,
+        page_height,
+        page_width,
     };
-    // Stage-3b: re-run the grid scan with a wider alignment tolerance over
-    // rows the strict pass missed (jittered / borderless tables).
-    if detect_tables {
-        let gap_hits = find_gap_tables(&lines, &hits);
-        if std::env::var("PDF2MD_DEBUG").is_ok() {
-            eprintln!("DBG: find_tables hits={}, gap_hits={}", hits.len(), gap_hits.len());
-        }
-        hits.extend(gap_hits);
-        hits.sort_by(|a, b| a.start.cmp(&b.start));
-    }
-    if std::env::var("PDF2MD_DEBUG").is_ok() {
-        eprintln!("DBG: total hits before 2col filter: {}", hits.len());
-    }
-    // When a page contains a 2-column prose reading block, filter out any
-    // 2-column table hits that lie inside the prose block (false positive prose).
-    // Genuine tables with >= 3 columns or outside the prose block are kept.
-    if detect_layout {
-        if let Some(pc) = page_two_columns(&lines) {
-            let col_top = pc.left.iter().chain(pc.right.iter())
-                .map(|l| l[0].y).fold(f64::NEG_INFINITY, f64::max);
-            let col_bottom = pc.left.iter().chain(pc.right.iter())
-                .map(|l| l[0].y).fold(f64::INFINITY, f64::min);
-            hits.retain(|h| {
-                let num_cols = h.rows.iter().map(|r| r.len()).max().unwrap_or(0);
-                if num_cols >= 3 {
-                    return true;
-                }
-                let hit_y0 = lines[h.end][0].y;
-                let hit_y1 = lines[h.start][0].y;
-                let outside_prose = hit_y0 > col_top || hit_y1 < col_bottom;
-                if outside_prose {
-                    return true;
-                }
-                // Inside the two-column block: a genuine 2/3-column *table*
-                // should be kept even when `page_two_columns` misreads the
-                // table's own aligned columns as a prose gutter. Only drop a
-                // hit that is actually prose noise: ragged columns, or cells
-                // that hold long flowing text (a paragraph fragment). A real
-                // table has a consistent column count and brief cells.
-                let cols = h.rows.first().map(|r| r.len()).unwrap_or(0);
-                let rectangular = cols >= 2 && h.rows.iter().all(|r| r.len() == cols);
-                let max_cell_words = h
-                    .rows
-                    .iter()
-                    .flat_map(|r| r.iter())
-                    .map(|c| c.split_whitespace().count())
-                    .max()
-                    .unwrap_or(0);
-                rectangular && max_cell_words <= 5
-            });
-        }
-    }
-    // A region enclosed by drawn rules (an outer left/right pair plus >= 2
-    // interior vertical rules spanning most of the region height) defines its
-    // own columns exactly. Rebuild it as one table before the ledger re-anchors
-    // on a statement header: this keeps a sidebar outside the right rule out of
-    // the grid, carries rows across an empty ruled gap to the frame bottom, and
-    // joins a multi-line header cell instead of emitting it as headings.
-    let hits = if detect_tables {
-        crate::layout::tables::apply_ruled_frame_model_with_rules(
-            &lines,
-            hits,
-            &vertical_segs,
-            &underline_segs,
-            &cell_rects,
-        )
-    } else {
-        hits
-    };
-    // A statement operations ledger is not always a ruler-aligned grid: its
-    // header labels can sit off-baseline and off-centre, so the generic passes
-    // above either miss it or split it into 2/3-column fragments. When a ledger
-    // header is present, rebuild the whole ledger region from it as one table,
-    // replacing the fragment hits inside that region. The page's drawn vertical
-    // rules, when they fully separate the columns, give the exact cuts. Gated on
-    // `detect_tables` so `--no-tables` still renders the page as plain text.
-    let hits = if detect_tables {
-        crate::layout::tables::apply_ledger_model_with_rules(&lines, hits, &vertical_segs)
-    } else {
-        hits
-    };
-    // A statistical table whose labels run out in dot leaders over many
-    // right-aligned value columns fuses each leader with its first value and
-    // leaves its short-code header rows ("Q1", "2025") outside the generic
-    // grid; rebuild that region from its own leader/column model.
-    let hits = if detect_tables {
-        crate::layout::tables::apply_leader_table_model(&lines, hits)
-    } else {
-        hits
-    };
-    // A key/value summary box (short labels, each with an amount beside or below
-    // it) is not a ruler grid and is not a ledger; detect it on whatever the
-    // passes above did not already claim.
-    let hits = if detect_tables {
-        crate::layout::tables::append_key_value_boxes(&lines, hits)
-    } else {
-        hits
-    };
-    // A header row whose labels share no ruler with right-aligned value columns
-    // (or sit centred over a column group) was left above the table; attach it
-    // back as the table's header rows.
-    let hits = if detect_tables {
-        crate::layout::tables::attach_header_rows(&lines, hits)
-    } else {
-        hits
-    };
-    // A grid whose rows are separated by thin full-width rules states its
-    // rows exactly; a region the passes above left fragmented (a wrapped,
-    // vertically centred header band split off, a spacer or sub-header band
-    // splitting the body) is rebuilt from its rule bands.
-    let hits = if detect_tables {
-        crate::layout::tables::apply_rule_band_model(&lines, hits, &underline_segs)
-    } else {
-        hits
-    };
-    // A header drawn as shaded (or boxed) cells states the table's columns and
-    // header levels exactly; a table under one is rebuilt from it, its
-    // vertically centred and grouped header labels attached as header rows.
-    let hits = if detect_tables {
-        crate::layout::tables::apply_header_grid_model(&lines, hits, &cell_rects, &underline_segs, detect_math)
-    } else {
-        hits
-    };
-    // A row of `(1) (2) ... (n)` markers numbers the value columns exactly; the
-    // header band above it and the body below are rebuilt on those columns,
-    // replacing the fragments the passes above left (header band loose above
-    // the table, body split at a wrapped stub label).
-    let hits = if detect_tables {
-        crate::layout::tables::apply_column_number_model(&lines, hits)
-    } else {
-        hits
-    };
-    // Footnote markers glued onto cell labels render as in prose (`word$^{1}$`)
-    // when inline math is on.
-    let hits = if detect_tables && detect_math {
-        crate::layout::tables::mark_cell_footnotes(&lines, hits)
-    } else {
-        hits
-    };
-    // Underline: match collected thin horizontal rules to spans, skipping any
-    // visual line already claimed by a recovered table (whose row borders are
-    // the same sort of thin rule).
-    if !underline_segs.is_empty() {
-        let covered: std::collections::HashSet<usize> =
-            hits.iter().flat_map(|h| h.start..=h.end).collect();
-        mark_underlines(&mut lines, &underline_segs, &covered);
-    }
+    let (mut text, hits) = render_page_regions(&ctx, &mut lines);
     let table_rendered = !hits.is_empty();
-    let mut text = if table_rendered {
-        // Byte-identical to the plain text renderer when no table is found.
-        let render: crate::layout::reading_order::LineRenderer = if detect_math {
-            crate::layout::latex_math::render_math_line
-        } else {
-            crate::layout::reading_order::render_line_text
-        };
-        crate::layout::tables::render_with_tables_using(&lines, &hits, page_height, Some(page_width), render)
-    } else if detect_layout {
-        if detect_math {
-            render_math(&lines, &underline_segs, page_height, true, Some(page_width))
-        } else {
-            render_human_order(&lines, page_height, true, Some(page_width))
-        }
-    } else if detect_math {
-        render_math(&lines, &underline_segs, page_height, false, Some(page_width))
-    } else {
-        render_cluster(&lines, Some(page_width))
-    };
-
 
     let mut blocks = if detect_layout {
         build_doc_blocks(&lines, page_height, Some(page_width))

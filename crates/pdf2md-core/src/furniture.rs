@@ -302,11 +302,14 @@ pub(super) fn apply_furniture(
     if !block_items.is_empty() {
         tag_running_furniture(block_items.as_mut_slice());
         // Keep a running header/footer only on its first page; strip the
-        // repeated occurrences from every later page of the markdown. Matching
-        // is on the normalized key (which masks only a page-number tail set off
-        // by a separator), so a page-varying footer is suppressed while body
-        // prose and data values are kept.
-        let mut furniture: Vec<(String, u32)> = Vec::new();
+        // repeated occurrences from every later page of the markdown that
+        // carries it as furniture. Matching is on the normalized key (which
+        // masks only a page-number tail set off by a separator), so a
+        // page-varying footer is suppressed while body prose and data values
+        // are kept. A page whose blocks hold no furniture with that key keeps
+        // the same text: there it is content (a figure's unit line in the
+        // middle of the page, tagged furniture where it opens other pages).
+        let mut furniture: Vec<(String, u32, Vec<u32>)> = Vec::new();
         for b in block_items
             .iter()
             .filter(|b| b.kind == "header" || b.kind == "footer")
@@ -316,9 +319,13 @@ pub(super) fn apply_furniture(
                 continue;
             }
             let key = running_line_key(t);
-            match furniture.iter_mut().find(|(fk, _)| *fk == key) {
-                Some((_, first)) => *first = (*first).min(b.page as u32),
-                None => furniture.push((key, b.page as u32)),
+            let page = b.page as u32;
+            match furniture.iter_mut().find(|(fk, _, _)| *fk == key) {
+                Some((_, first, pages)) => {
+                    *first = (*first).min(page);
+                    pages.push(page);
+                }
+                None => furniture.push((key, page, vec![page])),
             }
         }
         let mut drops: Vec<Vec<bool>> = page_md
@@ -329,8 +336,8 @@ pub(super) fn apply_furniture(
                     .map(|ln| {
                         !ln.trim().is_empty()
                             && !ln.trim().starts_with('|')
-                            && furniture.iter().any(|(key, first_page)| {
-                                *page > *first_page && running_line_key(ln.trim()) == *key
+                            && furniture.iter().any(|(key, first_page, pages)| {
+                                *page > *first_page && pages.contains(page) && running_line_key(ln.trim()) == *key
                             })
                     })
                     .collect()
