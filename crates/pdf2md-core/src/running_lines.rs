@@ -356,16 +356,13 @@ pub(super) fn collapse_repeated_furniture_blocks(page_md: &mut [(u32, String)]) 
 /// Tag blocks whose text repeats near the top/bottom of >= 3 pages as running
 /// headers/footers, unless it also repeats >= 3 times in the page bodies.
 /// Operates purely on the structured block list.
-pub(super) fn tag_running_furniture(blocks: &mut [layout::DocBlock]) {
-    use std::collections::HashMap;
+pub(super) fn tag_running_furniture(blocks: &mut [layout::DocBlock]) -> NumberFurniture {
+    use std::collections::{HashMap, HashSet};
     // Repeats in a page's top/bottom band before a line counts as furniture;
     // repeats in the body (between the bands) that make it content instead.
     const MIN_REPEATS: usize = 3;
     const HEADER_BAND_FRAC: f64 = 0.9;
     const FOOTER_BAND_FRAC: f64 = 0.1;
-    // Distance (pt) from the page's outermost text within which a line counts
-    // as sitting at the page edge.
-    const PAGE_EDGE_TOLERANCE_PT: f64 = 2.0;
     let mut page_span: HashMap<usize, (f64, f64)> = HashMap::new();
     for b in blocks.iter() {
         let e = page_span
@@ -379,11 +376,7 @@ pub(super) fn tag_running_furniture(blocks: &mut [layout::DocBlock]) {
     // label and that sits at the page's outermost edge, where a running title
     // carrying an edition year lives; a dated reference higher in the band
     // (the last entry of a bibliography) is content.
-    let at_page_edge = |b: &layout::DocBlock| -> bool {
-        page_span.get(&b.page).is_some_and(|(lo, hi)| {
-            b.y0.min(b.y1) <= lo + PAGE_EDGE_TOLERANCE_PT || b.y0.max(b.y1) >= hi - PAGE_EDGE_TOLERANCE_PT
-        })
-    };
+    let edges = PageEdges::new(blocks);
     // Only on a page numbered by a folio in its bands: on an unnumbered page
     // the last body line (a repeated `Source: …, 2020 Census.`) is the edge.
     let numbered = numbered_pages(blocks, |b| {
@@ -392,10 +385,20 @@ pub(super) fn tag_running_furniture(blocks: &mut [layout::DocBlock]) {
             (b.y0.max(b.y1) - lo) / span > HEADER_BAND_FRAC || (b.y0.min(b.y1) - lo) / span < FOOTER_BAND_FRAC
         })
     });
+    // A year-bearing line that carries the folio on numbered pages (on its
+    // line) is that document's running title on its other pages too, where
+    // the layout pass returned no folio block.
+    let year_edge = |b: &layout::DocBlock| carries_only_year_labels(&b.text) && edges.at_edge(b);
+    let mut year_pages: HashMap<String, HashSet<usize>> = HashMap::new();
+    for b in blocks.iter().filter(|b| year_edge(b) && numbered.contains(&b.page) && on_folio_line(b, blocks)) {
+        year_pages.entry(norm(&b.text)).or_default().insert(b.page);
+    }
     let admissible = |b: &layout::DocBlock| -> bool {
         b.text.chars().any(|c| c.is_alphabetic())
             && (!carries_data_value(&b.text)
-                || (carries_only_year_labels(&b.text) && at_page_edge(b) && numbered.contains(&b.page)))
+                || (year_edge(b)
+                    && (numbered.contains(&b.page)
+                        || year_pages.get(&norm(&b.text)).is_some_and(|s| s.len() >= MIN_REPEATS))))
     };
     let mut header_counts: HashMap<String, usize> = HashMap::new();
     let mut footer_counts: HashMap<String, usize> = HashMap::new();
@@ -464,4 +467,5 @@ pub(super) fn tag_running_furniture(blocks: &mut [layout::DocBlock]) {
             }
         }
     }
+    tag_number_furniture(blocks, &edges)
 }

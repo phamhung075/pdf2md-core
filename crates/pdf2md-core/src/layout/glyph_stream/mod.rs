@@ -28,6 +28,8 @@ use region_render::*;
 pub use extract::*;
 mod occlusion;
 use occlusion::*;
+mod overprint;
+use overprint::drop_offset_overprints;
 mod ink;
 pub use ink::InkBox;
 mod tracking;

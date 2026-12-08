@@ -87,8 +87,8 @@ pub(crate) fn page_display_size(doc: &Document, page_id: ObjectId) -> (Mtx, f64,
 
 /// Largest offset between the two copies of an overstruck (faux-bold) run, as
 /// a fraction of the font size, with an absolute floor in points for small text.
-const OVERSTRIKE_MAX_SHIFT_EM: f64 = 0.2;
-const OVERSTRIKE_MIN_SHIFT_PT: f64 = 0.75;
+pub(super) const OVERSTRIKE_MAX_SHIFT_EM: f64 = 0.2;
+pub(super) const OVERSTRIKE_MIN_SHIFT_PT: f64 = 0.75;
 /// Fraction of the first copy's advance a second same-text span may be shifted
 /// along the baseline and still be its overstrike. A faux-bold copy overlaps its
 /// twin almost entirely; one shifted by most of an advance is the next glyph of

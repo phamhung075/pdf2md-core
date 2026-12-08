@@ -300,7 +300,7 @@ pub(super) fn apply_furniture(
         return;
     }
     if !block_items.is_empty() {
-        tag_running_furniture(block_items.as_mut_slice());
+        let numbers = tag_running_furniture(block_items.as_mut_slice());
         // Keep a running header/footer only on its first page; strip the
         // repeated occurrences from every later page of the markdown that
         // carries it as furniture. Matching is on the normalized key (which
@@ -315,7 +315,8 @@ pub(super) fn apply_furniture(
             .filter(|b| b.kind == "header" || b.kind == "footer")
         {
             let t = b.text.trim();
-            if t.len() <= 1 {
+            // Bare numbers (folios, chapter tabs) are matched by value, below.
+            if t.len() <= 1 || bare_folio_value(t).is_some() {
                 continue;
             }
             let key = running_line_key(t);
@@ -326,6 +327,21 @@ pub(super) fn apply_furniture(
                     pages.push(page);
                 }
                 None => furniture.push((key, page, vec![page])),
+            }
+        }
+        // The first running copy is kept so a running title is not lost; when
+        // the page just before it already carries the same text as content (a
+        // chapter title on its opener page), no running copy is needed. The
+        // content copy must match whole: a contents entry carries a page number.
+        let mut content_at: std::collections::HashSet<(String, u32)> = std::collections::HashSet::new();
+        if !furniture.is_empty() {
+            for b in block_items.iter().filter(|b| b.kind != "header" && b.kind != "footer") {
+                content_at.insert((furniture_line_key(b.text.trim()), b.page as u32));
+            }
+        }
+        for (key, first, _) in furniture.iter_mut() {
+            if *first > 1 && content_at.contains(&(key.clone(), *first - 1)) {
+                *first = 0;
             }
         }
         let mut drops: Vec<Vec<bool>> = page_md
@@ -343,6 +359,7 @@ pub(super) fn apply_furniture(
                     .collect()
             })
             .collect();
+        drop_number_furniture(&numbers, page_md, &mut drops);
         drop_adjacent_folios(page_md, &mut drops);
         for ((_, chunk), drop) in page_md.iter_mut().zip(&drops) {
             let lines: Vec<&str> = chunk.lines().collect();

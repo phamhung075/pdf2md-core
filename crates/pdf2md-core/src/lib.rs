@@ -17,6 +17,8 @@ mod running_lines;
 use running_lines::*;
 mod folio_evidence;
 use folio_evidence::*;
+mod running_numbers;
+use running_numbers::*;
 mod urls;
 use urls::*;
 mod page_select;
@@ -130,6 +132,8 @@ mod regression_tests_numbered_grid_tests;
 #[cfg(test)]
 mod regression_tests_layered_copy;
 #[cfg(test)]
+mod regression_tests_overprint;
+#[cfg(test)]
 mod regression_tests_repeated_caption;
 #[cfg(test)]
 mod regression_tests_charts;
@@ -181,3 +185,5 @@ mod furniture_block_heading_tests;
 mod page_counter_of_tests;
 #[cfg(test)]
 mod running_folio_evidence_tests;
+#[cfg(test)]
+mod running_tab_folio_tests;
