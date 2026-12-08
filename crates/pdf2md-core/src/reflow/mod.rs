@@ -132,7 +132,7 @@ fn has_ordered_list_marker(line: &str) -> bool {
 /// True for an unordered (`- `/`* `) or ordered (`N. `) list-item line at the
 /// start of the line. A list item may absorb one wrapped continuation (see
 /// `reflow_markdown`), unlike the other structural prefixes.
-fn is_list_start(line: &str) -> bool {
+pub(crate) fn is_list_start(line: &str) -> bool {
     let t = line.trim_start();
     t.starts_with("- ") || t.starts_with("* ") || has_ordered_list_marker(line)
 }

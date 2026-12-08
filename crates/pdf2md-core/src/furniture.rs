@@ -43,7 +43,23 @@ pub(super) fn mask_page_token(tok: &str) -> Option<String> {
 /// real numbers. Short 3-digit identifier groups ("RCS 123 456 789") are not
 /// protected, so a page-varying legal footer is still suppressed.
 pub(super) fn carries_data_value(t: &str) -> bool {
+    scan_data_value(t, false)
+}
+
+/// True when the only data values on the line are calendar-year labels
+/// (`TEF, édition 2020 – Insee Références`): the line is data under
+/// [`carries_data_value`] only because of a year. Callers that can check the
+/// line's position may still treat it as a running title.
+pub(super) fn carries_only_year_labels(t: &str) -> bool {
+    scan_data_value(t, false) && !scan_data_value(t, true)
+}
+
+/// [`carries_data_value`], optionally not counting a lone calendar year (four
+/// digits in `YEAR_LABEL_MIN..=YEAR_LABEL_MAX`, no decimals, on an unpriced
+/// line) as a long digit run.
+fn scan_data_value(t: &str, allow_year_labels: bool) -> bool {
     let chars: Vec<char> = t.chars().collect();
+    let has_currency = chars.iter().any(|c| CURRENCY_SIGNS.contains(c));
     let mut i = 0usize;
     while i < chars.len() {
         if !chars[i].is_ascii_digit() {
@@ -54,7 +70,20 @@ pub(super) fn carries_data_value(t: &str) -> bool {
         while i < chars.len() && chars[i].is_ascii_digit() {
             i += 1;
         }
-        if i - start >= 4 {
+        let run = i - start;
+        let decimal_follows = i + 1 < chars.len()
+            && (chars[i] == '.' || chars[i] == ',')
+            && chars[i + 1].is_ascii_digit();
+        let year_label = allow_year_labels
+            && run == YEAR_DIGITS
+            && !has_currency
+            && !decimal_follows
+            && chars[start..i]
+                .iter()
+                .collect::<String>()
+                .parse::<u32>()
+                .is_ok_and(|y| (YEAR_LABEL_MIN..=YEAR_LABEL_MAX).contains(&y));
+        if run >= YEAR_DIGITS && !year_label {
             return true;
         }
         if i < chars.len() && (chars[i] == '.' || chars[i] == ',') {
@@ -70,6 +99,49 @@ pub(super) fn carries_data_value(t: &str) -> bool {
         }
     }
     false
+}
+
+/// Digits in a calendar year (also the long-digit-run threshold of
+/// [`carries_data_value`]), and the years a running title may carry as a
+/// label.
+const YEAR_DIGITS: usize = 4;
+const YEAR_LABEL_MIN: u32 = 1900;
+const YEAR_LABEL_MAX: u32 = 2099;
+/// Currency signs that make a line a priced (data) line.
+const CURRENCY_SIGNS: &[char] = &['€', '$', '£', '¥'];
+
+/// Longest bare folio (page number) fused onto a running line's start or end.
+pub(super) const MAX_FOLIO_DIGITS: usize = 3;
+/// Lettered tokens a running line must keep once its folio is stripped, so a
+/// numbered caption (`Figure 3`, `Table 2 Results`) never collapses to a
+/// shared one-word key.
+const MIN_RUNNING_WORDS: usize = 3;
+
+/// [`furniture_line_key`] with a bare folio fused onto the line's start or end
+/// removed (`12 TEF, édition 2020 – Insee Références`, `… – Territoire 13`):
+/// the folio changes on every page, the running title does not. Only applied
+/// when at least [`MIN_RUNNING_WORDS`] lettered tokens remain.
+pub(super) fn running_line_key(t: &str) -> String {
+    split_running_line(t).0
+}
+
+/// [`running_line_key`] and the folio values it stripped.
+pub(super) fn split_running_line(t: &str) -> (String, Vec<u32>) {
+    let key = furniture_line_key(t);
+    let mut toks: Vec<&str> = key.split(' ').filter(|w| !w.is_empty()).collect();
+    let is_folio = |w: &str| w.len() <= MAX_FOLIO_DIGITS && w.chars().all(|c| c.is_ascii_digit());
+    let words = toks.iter().filter(|w| w.chars().any(|c| c.is_alphabetic())).count();
+    if words < MIN_RUNNING_WORDS {
+        return (key, Vec::new());
+    }
+    let mut folios = Vec::new();
+    if toks.first().is_some_and(|w| is_folio(w)) {
+        folios.extend(toks.remove(0).parse::<u32>().ok());
+    }
+    if toks.last().is_some_and(|w| is_folio(w)) {
+        folios.extend(toks.pop().and_then(|w| w.parse::<u32>().ok()));
+    }
+    (toks.join(" "), folios)
 }
 
 /// Normalize a short line for running-furniture comparison: lowercase, drop
@@ -113,11 +185,12 @@ pub(super) fn furniture_line_key(t: &str) -> String {
     out.join(" ")
 }
 
-/// Parse a *pure* page-counter line — `Page N`, `Page N/M`, `N/M`, `N / M`,
-/// `N sur M` — alone on its line. A bare `N` counts only with the `Page`
+/// Parse a *pure* page-counter line — `Page N`, `Page N/M`, `Page N of M`,
+/// `N/M`, `N / M`, `N sur M` — alone on its line. A bare `N` counts only with the `Page`
 /// marker. Returns `(N, M)`.
 pub(super) fn parse_page_counter(t: &str) -> Option<(u32, Option<u32>)> {
-    let lower = t.trim().to_lowercase();
+    // A counter emitted as a heading (`## Page 14 of 29`) is still a counter.
+    let lower = t.trim().trim_start_matches('#').trim().to_lowercase();
     let (body, marked) = match lower.strip_prefix("page") {
         Some(rest) => (rest, true),
         None => (lower.as_str(), false),
@@ -136,6 +209,11 @@ pub(super) fn parse_page_counter(t: &str) -> Option<(u32, Option<u32>)> {
         if a.is_empty() || b.is_empty() {
             return None;
         }
+        return Some((a.parse().ok()?, Some(b.parse().ok()?)));
+    }
+    // English `Page N of M`: only with the page marker, so a bare `3 of 4`
+    // (a step or a ratio) is not taken for a counter.
+    if let Some((a, b)) = compact.split_once("of").filter(|_| marked) {
         return Some((a.parse().ok()?, Some(b.parse().ok()?)));
     }
     if marked {
@@ -182,27 +260,25 @@ pub(super) fn suppress_page_counters(page_md: &mut [(u32, String)]) {
         return;
     }
     for (_page, chunk) in page_md.iter_mut() {
-        let lines: Vec<&str> = chunk.lines().filter(|l| !l.trim().is_empty()).collect();
-        let n = lines.len();
-        let mut out = String::with_capacity(chunk.len());
+        let lines: Vec<&str> = chunk.lines().collect();
+        let n = lines.iter().filter(|l| !l.trim().is_empty()).count();
         let mut idx = 0usize;
-        for l in chunk.lines() {
-            let drop = if l.trim().is_empty() {
-                false
-            } else {
+        let drop: Vec<bool> = lines
+            .iter()
+            .map(|l| {
+                if l.trim().is_empty() {
+                    return false;
+                }
                 let here = idx;
                 idx += 1;
                 (here < BAND || here + BAND >= n) && parse_page_counter(l).is_some()
-            };
-            if !drop {
-                out.push_str(l);
-                out.push('\n');
-            }
+            })
+            .collect();
+        // A page with no counter is left byte-identical: rebuilding it would
+        // trim its trailing page boundary and weld it onto the next page.
+        if drop.contains(&true) {
+            *chunk = join_kept_lines(&lines, &drop);
         }
-        if out.ends_with('\n') {
-            out.pop();
-        }
-        *chunk = out;
     }
 }
 
@@ -239,29 +315,31 @@ pub(super) fn apply_furniture(
             if t.len() <= 1 {
                 continue;
             }
-            let key = furniture_line_key(t);
+            let key = running_line_key(t);
             match furniture.iter_mut().find(|(fk, _)| *fk == key) {
                 Some((_, first)) => *first = (*first).min(b.page as u32),
                 None => furniture.push((key, b.page as u32)),
             }
         }
-        for (page, chunk) in page_md.iter_mut() {
-            let mut out = String::with_capacity(chunk.len());
-            for ln in chunk.lines() {
-                let drop = !ln.trim().is_empty()
-                    && !ln.trim().starts_with('|')
-                    && furniture.iter().any(|(key, first_page)| {
-                        *page > *first_page && furniture_line_key(ln.trim()) == *key
-                    });
-                if !drop {
-                    out.push_str(ln);
-                    out.push('\n');
-                }
-            }
-            if out.ends_with('\n') {
-                out.pop();
-            }
-            *chunk = out;
+        let mut drops: Vec<Vec<bool>> = page_md
+            .iter()
+            .map(|(page, chunk)| {
+                chunk
+                    .lines()
+                    .map(|ln| {
+                        !ln.trim().is_empty()
+                            && !ln.trim().starts_with('|')
+                            && furniture.iter().any(|(key, first_page)| {
+                                *page > *first_page && running_line_key(ln.trim()) == *key
+                            })
+                    })
+                    .collect()
+            })
+            .collect();
+        drop_adjacent_folios(page_md, &mut drops);
+        for ((_, chunk), drop) in page_md.iter_mut().zip(&drops) {
+            let lines: Vec<&str> = chunk.lines().collect();
+            *chunk = join_kept_lines(&lines, drop);
         }
     } else {
         strip_running_lines(page_md);
@@ -269,3 +347,56 @@ pub(super) fn apply_furniture(
     suppress_page_counters(page_md);
     collapse_repeated_furniture_blocks(page_md);
 }
+
+/// A one-line block that is a heading: Markdown `#` heading or a line wholly
+/// set in emphasis (`**Pour en savoir plus**`).
+pub(super) fn is_heading_block(block: &str) -> bool {
+    let t = block.trim();
+    if t.is_empty() || t.lines().count() != 1 {
+        return false;
+    }
+    if t.starts_with('#') {
+        return true;
+    }
+    let emphasised = |m: &str| t.len() > 2 * m.len() && t.starts_with(m) && t.ends_with(m);
+    emphasised("**") || emphasised("__")
+}
+
+/// Rebuild a page chunk from its `lines` without the `drop`ped ones. Kept
+/// lines are joined by line breaks as before; when the page's first or last
+/// non-empty line was dropped, a blank-line boundary is kept on that side,
+/// because pages are concatenated with no separator and the page's new edge
+/// line would otherwise be welded onto its neighbour page's edge line.
+pub(super) fn join_kept_lines(lines: &[&str], drop: &[bool]) -> String {
+    let mut out = String::new();
+    for (l, dropped) in lines.iter().zip(drop) {
+        if !dropped {
+            out.push_str(l);
+            out.push('\n');
+        }
+    }
+    let mut non_empty = lines.iter().zip(drop).filter(|(l, _)| !l.trim().is_empty());
+    let first_dropped = non_empty.next().is_some_and(|(_, d)| *d);
+    let last_dropped = lines
+        .iter()
+        .zip(drop)
+        .rev()
+        .find(|(l, _)| !l.trim().is_empty())
+        .is_some_and(|(_, d)| *d);
+    if first_dropped && !out.starts_with(PAGE_BOUNDARY) {
+        out.insert_str(0, PAGE_BOUNDARY);
+    }
+    if last_dropped {
+        // Restore the blank-line page boundary the dropped line provided
+        // (a lone trailing break does not survive reflow).
+        while !out.ends_with(PAGE_BOUNDARY) {
+            out.push('\n');
+        }
+    } else if out.ends_with('\n') {
+        out.pop();
+    }
+    out
+}
+
+/// The separator page assembly appends after every page chunk.
+const PAGE_BOUNDARY: &str = "\n\n";

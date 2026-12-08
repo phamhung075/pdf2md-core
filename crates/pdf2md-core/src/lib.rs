@@ -15,6 +15,8 @@ mod furniture;
 use furniture::*;
 mod running_lines;
 use running_lines::*;
+mod folio_evidence;
+use folio_evidence::*;
 mod urls;
 use urls::*;
 mod page_select;
@@ -163,3 +165,11 @@ mod cm_directory_fixture;
 mod regression_tests_cm_fragments;
 #[cfg(test)]
 mod running_furniture_tests;
+#[cfg(test)]
+mod running_furniture_year_tests;
+#[cfg(test)]
+mod furniture_block_heading_tests;
+#[cfg(test)]
+mod page_counter_of_tests;
+#[cfg(test)]
+mod running_folio_evidence_tests;

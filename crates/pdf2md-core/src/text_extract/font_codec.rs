@@ -89,10 +89,19 @@ pub(crate) fn resolve_codec(doc: &Document, font: &Dictionary) -> Option<Codec> 
         })
         .unwrap_or(b"");
     let pua = pua_family_for_base_font(base_font);
+    // A Wingdings `/ToUnicode` that names the glyph's own character code
+    // (`n` for the black square) is decoded through the Wingdings charset.
+    let to_unicode = |doc: &Document, font: &Dictionary| {
+        let mut cm = font_to_unicode(doc, font)?;
+        if is_wingdings_face(base_font) {
+            remap_wingdings_code_targets(&mut cm);
+        }
+        Some(cm)
+    };
 
     if subtype == b"Type0" {
         // CID-keyed font: decode exclusively through its ToUnicode CMap.
-        return font_to_unicode(doc, font).map(|cm| Codec::CMap(cm, None, pua));
+        return to_unicode(doc, font).map(|cm| Codec::CMap(cm, None, pua));
     }
 
     // Simple fonts: resolve the 8-bit /Encoding first (it also serves as the
@@ -123,7 +132,7 @@ pub(crate) fn resolve_codec(doc: &Document, font: &Dictionary) -> Option<Codec> 
                 // faces are routinely flagged Symbolic with no /Encoding while
                 // shipping a full /ToUnicode. Decode through that rather than
                 // dropping every glyph drawn in the font.
-                if let Some(cm) = font_to_unicode(doc, font) {
+                if let Some(cm) = to_unicode(doc, font) {
                     return Some(Codec::CMap(cm, None, pua));
                 }
                 // A Latin text face merely flagged Symbolic (very common on
@@ -146,7 +155,7 @@ pub(crate) fn resolve_codec(doc: &Document, font: &Dictionary) -> Option<Codec> 
     // is unusable text and is stripped downstream, fusing the words on either
     // side. Where the font's own encoding (or a space-sized `/Widths` entry)
     // identifies the code as a space, that meaning wins over the broken map.
-    let mut cm = font_to_unicode(doc, font);
+    let mut cm = to_unicode(doc, font);
     if let Some(cm) = cm.as_mut() {
         fix_control_space_codes(doc, font, &table, cm);
         // A capital glyph mapped to the lowercase letter its lowercase

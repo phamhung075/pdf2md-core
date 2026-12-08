@@ -57,6 +57,8 @@ mod content_sanitize;
 use content_sanitize::*;
 mod content_bound;
 use content_bound::*;
+mod symbol_cmap;
+use symbol_cmap::*;
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -237,3 +239,5 @@ mod tests_common;
 mod tests_part2;
 #[cfg(test)]
 mod tests_scaled_tm;
+#[cfg(test)]
+mod tests_symbol_cmap;

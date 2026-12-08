@@ -51,7 +51,7 @@ pub(super) fn strip_running_lines(page_md: &mut [(u32, String)]) {
             if !is_candidate(l) || (i >= BAND && i + BAND < n) {
                 continue;
             }
-            let key = furniture_line_key(l);
+            let key = running_line_key(l);
             if key.is_empty() {
                 continue;
             }
@@ -71,32 +71,24 @@ pub(super) fn strip_running_lines(page_md: &mut [(u32, String)]) {
         if sparse(chunk) {
             continue;
         }
-        let n = chunk.lines().filter(|l| !l.trim().is_empty()).count();
-        let mut out = String::with_capacity(chunk.len());
+        let lines: Vec<&str> = chunk.lines().collect();
+        let n = lines.iter().filter(|l| !l.trim().is_empty()).count();
         let mut idx = 0usize;
-        for l in chunk.lines() {
-            let drop = if l.trim().is_empty() {
-                false
-            } else {
+        let drop: Vec<bool> = lines
+            .iter()
+            .map(|l| {
+                if l.trim().is_empty() {
+                    return false;
+                }
                 let here = idx;
                 idx += 1;
-                if is_candidate(l) && (here < BAND || here + BAND >= n) {
-                    let key = furniture_line_key(l);
-                    repeated.contains(&key)
-                        && first_seen.get(&key).copied().unwrap_or(*page) < *page
-                } else {
-                    false
+                is_candidate(l) && (here < BAND || here + BAND >= n) && {
+                    let key = running_line_key(l);
+                    repeated.contains(&key) && first_seen.get(&key).copied().unwrap_or(*page) < *page
                 }
-            };
-            if !drop {
-                out.push_str(l);
-                out.push('\n');
-            }
-        }
-        if out.ends_with('\n') {
-            out.pop();
-        }
-        *chunk = out;
+            })
+            .collect();
+        *chunk = join_kept_lines(&lines, &drop);
     }
 }
 
@@ -305,7 +297,18 @@ pub(super) fn collapse_repeated_furniture_blocks(page_md: &mut [(u32, String)]) 
         let (mut dropped_any, mut dropped_first, mut dropped_last) = (false, false, false);
         for (bi, b) in blocks.iter().enumerate() {
             let in_band = bi < head || bi >= tail;
-            let drop = in_band && is_candidate(b) && {
+            // A heading over a list of this page's own (a reading list under
+            // "Pour en savoir plus", however long, even when a split fragment
+            // opens it) that is not itself repeated
+            // furniture introduces it: content. A heading over body text keeps
+            // no such protection (a running header above the page's body).
+            let introduces_content = is_heading_block(b)
+                && blocks.get(bi + 1).is_some_and(|next| {
+                    next.lines().any(crate::reflow::is_list_start)
+                        && next.chars().any(|c| c.is_alphabetic())
+                        && !(is_candidate(next) && repeated.contains(&key_of(next)))
+                });
+            let drop = in_band && !introduces_content && is_candidate(b) && {
                 let key = key_of(b);
                 repeated.contains(&key)
                     && first_page.get(&key).copied().unwrap_or(page_no) < page_no
@@ -360,6 +363,9 @@ pub(super) fn tag_running_furniture(blocks: &mut [layout::DocBlock]) {
     const MIN_REPEATS: usize = 3;
     const HEADER_BAND_FRAC: f64 = 0.9;
     const FOOTER_BAND_FRAC: f64 = 0.1;
+    // Distance (pt) from the page's outermost text within which a line counts
+    // as sitting at the page edge.
+    const PAGE_EDGE_TOLERANCE_PT: f64 = 2.0;
     let mut page_span: HashMap<usize, (f64, f64)> = HashMap::new();
     for b in blocks.iter() {
         let e = page_span
@@ -368,7 +374,29 @@ pub(super) fn tag_running_furniture(blocks: &mut [layout::DocBlock]) {
         e.0 = e.0.min(b.y0.min(b.y1));
         e.1 = e.1.max(b.y0.max(b.y1));
     }
-    let norm = |t: &str| -> String { furniture_line_key(t) };
+    let norm = |t: &str| -> String { running_line_key(t) };
+    // A data line is never furniture, except one whose only data is a year
+    // label and that sits at the page's outermost edge, where a running title
+    // carrying an edition year lives; a dated reference higher in the band
+    // (the last entry of a bibliography) is content.
+    let at_page_edge = |b: &layout::DocBlock| -> bool {
+        page_span.get(&b.page).is_some_and(|(lo, hi)| {
+            b.y0.min(b.y1) <= lo + PAGE_EDGE_TOLERANCE_PT || b.y0.max(b.y1) >= hi - PAGE_EDGE_TOLERANCE_PT
+        })
+    };
+    // Only on a page numbered by a folio in its bands: on an unnumbered page
+    // the last body line (a repeated `Source: …, 2020 Census.`) is the edge.
+    let numbered = numbered_pages(blocks, |b| {
+        page_span.get(&b.page).is_some_and(|(lo, hi)| {
+            let span = (hi - lo).abs().max(1.0);
+            (b.y0.max(b.y1) - lo) / span > HEADER_BAND_FRAC || (b.y0.min(b.y1) - lo) / span < FOOTER_BAND_FRAC
+        })
+    });
+    let admissible = |b: &layout::DocBlock| -> bool {
+        b.text.chars().any(|c| c.is_alphabetic())
+            && (!carries_data_value(&b.text)
+                || (carries_only_year_labels(&b.text) && at_page_edge(b) && numbered.contains(&b.page)))
+    };
     let mut header_counts: HashMap<String, usize> = HashMap::new();
     let mut footer_counts: HashMap<String, usize> = HashMap::new();
     let mut body_counts: HashMap<String, usize> = HashMap::new();
@@ -384,7 +412,7 @@ pub(super) fn tag_running_furniture(blocks: &mut [layout::DocBlock]) {
         // "0.29" → "#.##") into one bogus repeated header. A line that *does*
         // carry an amount or a long number is equally data: identical fee/total
         // rows repeat in the footer band of every page and must survive.
-        if !b.text.chars().any(|c| c.is_alphabetic()) || carries_data_value(&b.text) {
+        if !admissible(b) {
             continue;
         }
         let n = norm(&b.text);
@@ -411,7 +439,7 @@ pub(super) fn tag_running_furniture(blocks: &mut [layout::DocBlock]) {
         if b.text.split_whitespace().count() > 14 {
             continue;
         }
-        if !b.text.chars().any(|c| c.is_alphabetic()) || carries_data_value(&b.text) {
+        if !admissible(b) {
             continue;
         }
         let n = norm(&b.text);
