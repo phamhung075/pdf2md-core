@@ -222,7 +222,7 @@ pub(super) fn join_paragraph_text(text: &mut String, next: &str, evidence: &Join
     text.truncate(trimmed_len);
     match classify_hyphen_join(text, next) {
         HyphenJoin::Dehyphenate if is_unattested_fragment(text, next, evidence) => {
-            text.pop(); // drop the trailing '-'
+            text.pop(); // drop the trailing wrap hyphen
             text.push_str(next.trim_start());
         }
         HyphenJoin::Dehyphenate | HyphenJoin::KeepHyphen => {

@@ -279,6 +279,18 @@
     }
 
     #[test]
+    fn non_breaking_hyphen_wrap_joins_like_an_ascii_hyphen() {
+        for h in ['\u{2010}', '\u{2011}'] {
+            let mut text = format!("This is infor{h}");
+            join_next(&mut text, "mation you need.");
+            assert_eq!(text, "This is information you need.");
+            let mut text = format!("un non{h}");
+            join_next(&mut text, "professionnel ici");
+            assert_eq!(text, format!("un non{h}professionnel ici"));
+        }
+    }
+
+    #[test]
     fn trailing_whitespace_before_hyphen_is_ignored() {
         let mut text = "infor-  ".to_string(); // trailing spaces after the hyphen
         join_next(&mut text, "mation");

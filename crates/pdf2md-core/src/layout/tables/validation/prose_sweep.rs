@@ -66,7 +66,7 @@ pub(crate) fn is_prose_sweep(rows: &[&Vec<String>], non_empty: &[usize]) -> bool
             col_cells += 1;
             col_tokens += c.split_whitespace().count();
             filled_cells += 1;
-            if c.ends_with('-') {
+            if c.ends_with(crate::reflow::WRAP_HYPHENS) {
                 hyphen_cells += 1;
             }
         }

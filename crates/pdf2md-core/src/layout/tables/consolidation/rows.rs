@@ -326,7 +326,7 @@ pub fn consolidate_table_rows(
                 if s_prev.is_empty() {
                     curr[c] = s_curr.to_string();
                 } else if !s_curr.is_empty() {
-                    if s_prev.ends_with('/') || s_prev.ends_with('-') {
+                    if s_prev.ends_with('/') || s_prev.ends_with(crate::reflow::WRAP_HYPHENS) {
                         curr[c] = format!("{} {}", s_prev, s_curr);
                     } else {
                         curr[c] = format!("{}{}{}", s_prev, CELL_LINE_BREAK, s_curr);

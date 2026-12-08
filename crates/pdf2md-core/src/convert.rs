@@ -273,6 +273,9 @@ pub fn convert_pdf_bytes_to_markdown(
     // reflow. Per-page blocks keep their own page assignment — only the emitted
     // document text is rejoined. See `xpage`.
     crate::xpage::merge_continuation_tables(&mut page_md);
+    // A compound written mid-line, or a word written whole, on any page is
+    // evidence for a wrap of it on every page.
+    let doc_evidence = reflow::DocEvidence::from_text(page_md.iter().map(|(_, c)| c.as_str()));
     for (p, chunk) in page_md {
         // Paragraph reflow: join the walker's one-line-per-PDF-line output
         // back into paragraphs. Run per page, after the line-based furniture
@@ -287,7 +290,7 @@ pub fn convert_pdf_bytes_to_markdown(
         if options.page_markers {
             full_markdown.push_str(&format!("<!-- pdf2w:page n=\"{p}\" -->\n\n"));
         }
-        let reflowed = reflow::reflow_markdown(&chunk);
+        let reflowed = reflow::reflow_with_document(&chunk, &doc_evidence);
         full_markdown.push_str(&reflowed);
     }
 

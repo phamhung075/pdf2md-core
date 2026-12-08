@@ -122,8 +122,7 @@ pub(super) fn wrapped_prose(rows: &[Vec<Span>]) -> bool {
     plain.windows(2).any(|w| {
         let a = w[0].trim_end();
         let b = w[1].trim_start();
-        let hyphen_break =
-            a.ends_with('-') && a.chars().rev().nth(1).map_or(false, |c| c.is_alphabetic());
+        let hyphen_break = crate::reflow::ends_with_wrap_hyphen(a);
         let sentence_end = a.ends_with(['.', '!', '?', ':', ';', ')', ']', '€', '%']);
         let lower_next = b.chars().next().map_or(false, |c| c.is_lowercase());
         hyphen_break || (!sentence_end && lower_next)

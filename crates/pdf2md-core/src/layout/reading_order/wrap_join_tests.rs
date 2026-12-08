@@ -444,6 +444,21 @@ fn wrap_after_an_en_or_em_dash_joins_without_a_space() {
 }
 
 #[test]
+fn wrap_on_a_non_breaking_hyphen_is_left_to_the_dehyphenation_rule() {
+    // A justified French line ending in U+2011 (`prin‑` / `cipe`) is a word
+    // wrap like ASCII `-`: never glued with a space before the reflow decides.
+    let r = measure();
+    let lines = after_preamble(700.0, vec![
+        justified("A summary of the developments in the four broad categories of", LEFT, 700.0, r),
+        justified("the developments in the four broad categories of vulnerabilities prin\u{2011}", LEFT, 700.0 - PITCH, r),
+        ragged("cipe of the report.", LEFT, 700.0 - 2.0 * PITCH),
+    ]);
+    for out in [convert(&lines), convert_plain(&lines)] {
+        assert!(out.contains("vulnerabilities principe of the report."), "U+2011 wrap: {out:?}");
+    }
+}
+
+#[test]
 fn footnote_wrap_under_a_label_column_still_joins() {
     // Short table labels (body size) above full-width 7pt footnotes share one
     // column context; the labels must not make the footnotes read as non-prose.
@@ -464,3 +479,6 @@ fn footnote_wrap_under_a_label_column_still_joins() {
     assert!(out.contains("broad Tax Relief, Unemployment"), "footnote wrap split: {out:?}");
     assert!(!out.contains("inventory Number"), "labels glued: {out:?}");
 }
+
+#[path = "wrap_join_hyphen_tests.rs"]
+mod hyphen_tests;

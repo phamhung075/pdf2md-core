@@ -25,7 +25,7 @@ const CAPTION_LABELS: &[&str] = &["figure", "fig.", "fig", "table", "chart", "ex
 const SENTENCE_END: &[char] = &['.', '!', '?', ';', '»', '"', '\u{201d}'];
 
 /// Whether the text of the output line ending `out` may take a continuation
-/// here: a trailing hyphen or colon is left to the reflow pass (it owns
+/// here: a trailing wrap hyphen (`WRAP_HYPHENS`) or colon is left to the reflow pass (it owns
 /// de-hyphenation evidence and label handling), as is a continuation opening
 /// on `, ; . )` (its spacing rule lives there too). After a sentence end the
 /// full line may simply be a paragraph's last line, so the next line must read
@@ -53,7 +53,22 @@ pub(super) fn text_allows_join(last_line: &str, next: &str) -> bool {
     let caption_ok = !is_caption_start(last_line)
         || crate::reflow::first_visible_char(next).is_some_and(|c| c.is_lowercase())
         || (wrapper.is_some() && wrapper == crate::reflow::whole_line_wrapper(next));
-    end != '-' && end != ':' && opens_ok && !label && !leader && after_sentence_ok && caption_ok
+    let hyphen_ok = !crate::reflow::is_wrap_hyphen(end) || closed_hyphen_wrap(last_line, next);
+    hyphen_ok && end != ':' && opens_ok && !label && !leader && after_sentence_ok && caption_ok
+}
+
+/// Whether a wrap lands on a word hyphen (`WRAP_HYPHENS`) right after a letter
+/// or digit and the next line opens on a capital or a digit
+/// (`Bourgogne‑` / `Franche‑Comté`, `2015‑` / `2018`). That is a compound or a
+/// range broken at its hyphen, never a fragment to de-hyphenate (the reflow
+/// only fuses a lowercase fragment), so the geometric join owns it: the hyphen
+/// is kept and the lines are joined with no space. A hyphen inside trailing
+/// emphasis (`**Haute‑**`) is left alone: a tight join would break the markup.
+pub(super) fn closed_hyphen_wrap(last_line: &str, next: &str) -> bool {
+    let mut rev = last_line.trim_end().chars().rev();
+    rev.next().is_some_and(crate::reflow::is_wrap_hyphen)
+        && rev.next().is_some_and(char::is_alphanumeric)
+        && crate::reflow::first_visible_char(next).is_some_and(|c| c.is_uppercase() || c.is_numeric())
 }
 
 /// `[4]`, `(2)`, `3.`, `3)`, `a.` style note / item markers.

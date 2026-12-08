@@ -40,7 +40,8 @@
 mod hyphen;
 
 pub(crate) use hyphen::{
-    classify_hyphen_join, dehyphenated_word, is_unattested_fragment, JoinEvidence, HyphenJoin,
+    classify_hyphen_join, dehyphenated_word, ends_with_wrap_hyphen, is_unattested_fragment,
+    is_wrap_hyphen, DocEvidence, JoinEvidence, HyphenJoin, WRAP_HYPHENS,
 };
 
 /// Line prefixes that always mark a structural (non-paragraph) line.
@@ -277,12 +278,19 @@ fn punct_join_safe(ns: &str) -> bool {
 /// Pure and allocation-bounded: the output is at most the input plus one space
 /// per join, and every decision is a single linear scan.
 pub fn reflow_markdown(input: &str) -> String {
+    reflow_with_document(input, &DocEvidence::default())
+}
+
+/// [`reflow_markdown`] for one page of a document: the document's mid-line
+/// compounds also protect a wrap of the same compound on this page, and a word
+/// it writes whole also attests a wrap of that word here.
+pub(crate) fn reflow_with_document(input: &str, doc: &DocEvidence) -> String {
     let lines: Vec<&str> = input.split('\n').collect();
 
     // Chunk attestation: a line-end hyphen is dropped when the joined word
     // appears elsewhere as a standalone word, or when the pieces are attested
     // as fragments rather than a compound (see `is_unattested_fragment`).
-    let evidence = JoinEvidence::from_text(lines.iter().copied());
+    let evidence = JoinEvidence::from_text(lines.iter().copied()).with_compounds(doc);
 
     let mut out: Vec<String> = Vec::with_capacity(lines.len());
     let mut pending: Option<String> = None;
@@ -381,11 +389,13 @@ pub fn reflow_markdown(input: &str) -> String {
         // paragraph. Only a leading `, ; . )` (the continuation punctuation
         // itself), a lowercase opener, or a trailing comma continues it. A new
         // list item always starts its own line, and a wrapped list fragment
-        // only continues after the comma case above.
+        // only continues after the comma case above or after a word the
+        // item's last line broke at a hyphen.
+        let word_wrap = ends_with_wrap_hyphen(&last);
         let join = !list_line
             && match first {
                 Some(c) if matches!(c, ',' | ';' | '.' | ')') => true,
-                Some(c) if c.is_lowercase() && !a_term && !pending_list => true,
+                Some(c) if c.is_lowercase() && !a_term && (!pending_list || word_wrap) => true,
                 _ => comma_continuation,
             };
 
@@ -396,10 +406,12 @@ pub fn reflow_markdown(input: &str) -> String {
                 false => match classify_hyphen_join(buf, ln) {
                     HyphenJoin::Dehyphenate
                         if evidence.attests(&dehyphenated_word(buf, ln))
+                            || doc.attests(&dehyphenated_word(buf, ln))
                             || is_unattested_fragment(buf, ln, &evidence) =>
                     {
                         let n = buf.trim_end().len();
-                        buf.truncate(n - 1); // '-' is one byte
+                        buf.truncate(n);
+                        buf.pop(); // the wrap hyphen (any of `WRAP_HYPHENS`)
                         buf.push_str(ns);
                     }
                     // A real compound / clitic, or a wrap whose pieces are not
@@ -441,3 +453,6 @@ pub fn reflow_markdown(input: &str) -> String {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod hyphen_variant_tests;

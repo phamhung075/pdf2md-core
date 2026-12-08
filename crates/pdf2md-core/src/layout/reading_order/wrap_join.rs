@@ -20,7 +20,7 @@
 //! well before the measure, rows split at a column gap, and the boundary
 //! between two column streams (the callers reset the state there).
 
-use super::wrap_join_text::{opens_with_note_marker, text_allows_join};
+use super::wrap_join_text::{closed_hyphen_wrap, opens_with_note_marker, text_allows_join};
 use super::*;
 
 /// Shortfall from the measure, in em, still read as a full line (justified
@@ -318,8 +318,9 @@ pub(crate) fn emit_line(
         let mut last = out.split_off(start);
         if !crate::reflow::merge_same_emphasis(&mut last, text) {
             // A line broken after an en/em dash (a range, an aside) joins
-            // tight: `1990–` + `March 1991` is `1990–March 1991`.
-            if !last.trim_end().ends_with(CLOSED_DASHES) {
+            // tight: `1990–` + `March 1991` is `1990–March 1991`; so does a
+            // compound or range broken at its hyphen (`États‑` + `Unis`).
+            if !last.trim_end().ends_with(CLOSED_DASHES) && !closed_hyphen_wrap(&last, text) {
                 last.push(' ');
             }
             last.push_str(text.trim_start());
