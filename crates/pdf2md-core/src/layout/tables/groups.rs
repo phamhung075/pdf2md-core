@@ -9,6 +9,7 @@
 //! `render_with_tables` emits them left to right, and [`spans_outside_active`]
 //! recovers the words each table does not own.
 
+use super::overlap_merge::merge_overlapping_hits;
 use super::TableHit;
 use crate::layout::glyph_stream::Span;
 
@@ -71,12 +72,13 @@ pub(super) struct TableGroup {
     pub(super) end: usize,
 }
 
-/// Cluster line-overlapping, x-disjoint hits into side-by-side groups, then
-/// drop groups that share a line with an earlier (kept) group, exactly as
-/// [`de_overlap_tables`] does for single hits. A group of one is the ordinary
-/// case and renders byte-identically to before.
+/// Merge hits that continue one another on shared rows (a header hit and its
+/// body hit), cluster line-overlapping, x-disjoint hits into side-by-side
+/// groups, then drop groups that share a line with an earlier (kept) group,
+/// exactly as [`de_overlap_tables`] does for single hits. A group of one is the
+/// ordinary case and renders byte-identically to before.
 pub(super) fn group_tables(tables: &[TableHit]) -> Vec<TableGroup> {
-    let mut sorted = tables.to_vec();
+    let mut sorted = merge_overlapping_hits(tables);
     sorted.sort_by(|a, b| {
         a.start
             .cmp(&b.start)

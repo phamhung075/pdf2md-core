@@ -41,6 +41,17 @@ pub use rule_bands::apply_rule_band_model;
 pub use rulers::{find_gap_tables, find_tables, scan_aligned_grids, table_rulers, RowInfo, TableHit, WordTok};
 
 mod groups;
+mod note_rows;
+mod overlap_merge;
+mod value_cells;
+#[cfg(test)]
+mod overlap_merge_tests;
+#[cfg(test)]
+mod note_rows_tests;
+#[cfg(test)]
+mod note_rows_guard_tests;
+#[cfg(test)]
+mod overlap_merge_guard_tests;
 use groups::{group_tables, spans_outside_active};
 #[cfg(test)]
 use groups::de_overlap_tables;
@@ -90,7 +101,9 @@ pub(crate) fn render_with_tables_using(
 ) -> String {
     let mut out = String::new();
     let mut prev_line_y: Option<f64> = None;
-    let groups = group_tables(tables);
+    // Notes under a table end it; they render as prose after it.
+    let tables = note_rows::end_tables_at_notes(lines, tables);
+    let groups = group_tables(&tables);
     let mut t = 0usize;
     let body_size = render_body_size_for(lines);
     let is_footer = |l: &Vec<Span>| is_bare_page_number_line(l, page_height, body_size);
