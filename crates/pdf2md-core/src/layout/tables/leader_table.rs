@@ -245,6 +245,7 @@ fn segment_table(
     mut body: Vec<(usize, Vec<String>)>,
     cols: &[ValueColumn],
     anchors: &Anchors,
+    floor: Option<usize>,
 ) -> Option<TableHit> {
     let is_section = |i: usize| kinds[i] == Some(RowKind::Section);
     while body.last().is_some_and(|(i, _)| is_section(*i)) {
@@ -253,7 +254,10 @@ fn segment_table(
     if body.iter().filter(|(i, _)| anchors.lines.contains(i)).count() < anchors.min_rows {
         return None;
     }
-    let header = leader_header_rows(lines, body[0].0, cols);
+    let mut header = leader_header_rows(lines, body[0].0, cols);
+    // The header never climbs into the segment rebuilt just above (`floor`):
+    // a band label's header lookup would otherwise claim that table's last row.
+    header.retain(|(i, _)| floor.map_or(true, |f| *i > f));
     if header.is_empty() && !reads_as_data(&body, cols) {
         return None;
     }
@@ -320,10 +324,11 @@ fn run_tables(lines: &[Vec<Span>], rows: &[Option<LeaderRow>], kinds: &[Option<R
     let Some(cols) = run_columns(rows, &anchors) else { return (Vec::new(), false) };
     let (rows, kinds) = reclassify_label_lines(rows, kinds, run, &cols);
     let gutter = min_gutter_for(line_font_size(&lines[run[0]]));
-    let tables = body_segments(lines, &rows, &kinds, run, &cols, gutter, anchors.dense)
-        .into_iter()
-        .filter_map(|seg| segment_table(lines, &rows, &kinds, seg, &cols, &anchors))
-        .collect();
+    let mut tables: Vec<TableHit> = Vec::new();
+    for seg in body_segments(lines, &rows, &kinds, run, &cols, gutter, anchors.dense) {
+        let floor = tables.last().map(|t| t.end);
+        tables.extend(segment_table(lines, &rows, &kinds, seg, &cols, &anchors, floor));
+    }
     (tables, anchors.dense)
 }
 

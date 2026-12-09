@@ -61,3 +61,5 @@ mod tests_part2;
 mod prose_veto_tests;
 #[cfg(test)]
 mod sign_tokens_tests;
+#[cfg(test)]
+mod band_label_tests;

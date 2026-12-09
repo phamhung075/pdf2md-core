@@ -107,6 +107,8 @@ pub(super) fn scan_aligned_grids_opts(
         // page with no real table nearby doesn't pay for an unbounded scan).
         const MAX_SEED_LOOKAHEAD: usize = 12;
         let mut lo = 0usize;
+        // The table emitted last: a later block's header climb stops at its body (`header_climb_floor`).
+        let mut above = TableAbove::default();
         while lo < band.len() {
             if lo + 1 >= band.len() {
                 break;
@@ -288,7 +290,8 @@ pub(super) fn scan_aligned_grids_opts(
             // lines from the same band when each is provably header-like (a
             // complex 3-line bilingual header is common in the French corpus).
             let mut win_lo = lo;
-            while win_lo > 0 && lo - win_lo < 4 {
+            let floor = header_climb_floor(&info, &band, lo, &above, tol);
+            while win_lo > floor && lo - win_lo < 4 {
                 let prev = band[win_lo - 1];
                 let gap = lines[prev][0].y - lines[band[win_lo]][0].y;
                 let size = info[prev].size.max(info[band[win_lo]].size).max(0.1);
@@ -484,6 +487,7 @@ pub(super) fn scan_aligned_grids_opts(
                             bbox: BoundingBox::new(min_x, min_y, max_x, max_y),
                         });
                         lo = hi + 1;
+                        above = TableAbove { end: lo, lefts: emit_rows.iter().filter_map(|&i| info[i].starts.first().copied()).collect() };
                         continue;
                     }
                 }

@@ -77,3 +77,28 @@ pub(super) fn has_wide_column_majority(
     }
     measured_boundaries > 0 && wide_boundaries * 2 >= measured_boundaries
 }
+
+/// Two rows share a stub edge when their left edges lie within this many
+/// ruler tolerances.
+const STUB_EDGE_TOL_MULT: f64 = 1.5;
+
+/// The table the strict scan emitted last in a band: the band position right
+/// after it and its rows' left edges.
+#[derive(Default)]
+pub(super) struct TableAbove {
+    pub end: usize,
+    pub lefts: Vec<f64>,
+}
+
+/// Lowest band position the header climb from seed `lo` may reach. A seed set
+/// apart from the table above (a band label between) whose stub edge that
+/// table's rows share is the next block of one statistical table: the climb
+/// stops at that table's end instead of re-annexing its body. A table above
+/// that never reaches the seed's stub edge is a header (labels, column
+/// numbers over the value columns only) the body below may still claim, and
+/// a seed right below the table above continues it.
+pub(super) fn header_climb_floor(info: &[RowInfo], band: &[usize], lo: usize, above: &TableAbove, tol: f64) -> usize {
+    let near = |a: f64, b: f64| (a - b).abs() <= STUB_EDGE_TOL_MULT * tol;
+    let shares_stub = info[band[lo]].starts.first().is_some_and(|&x| above.lefts.iter().any(|&l| near(l, x)));
+    if lo > above.end && shares_stub { above.end } else { 0 }
+}

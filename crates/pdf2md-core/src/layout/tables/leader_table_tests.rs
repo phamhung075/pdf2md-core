@@ -128,3 +128,33 @@ fn placeholder_dash_before_last_value_keeps_both_cells() {
         assert_eq!(row, &expected);
     }
 }
+
+/// Left edge of a band label centred over the value area.
+const BAND_LABEL_X: f64 = 160.0;
+
+/// Two dense blocks split by a centred band label ("annual percentage
+/// changes"), all held by one generic table: the second block's header
+/// lookup must not climb into the first block's rows, which made its rebuilt
+/// table overlap the first, get discarded, and take the generic table's rows
+/// below the label with it.
+#[test]
+fn band_label_between_dense_blocks_loses_no_rows() {
+    const BLOCK: usize = 4;
+    let label = BLOCK;
+    let lines: Vec<Vec<Span>> = (0..2 * BLOCK + 1)
+        .map(|i| match i {
+            _ if i == label => vec![span("annual percentage changes", BAND_LABEL_X, y_of(i))],
+            _ => dense_line(&format!("Row {i}"), y_of(i)),
+        })
+        .collect();
+    let out = apply_leader_table_model(&lines, vec![hit(0, 2 * BLOCK)]);
+    let spans: Vec<(usize, usize)> = out.iter().map(|h| (h.start, h.end)).collect();
+    for (k, a) in spans.iter().enumerate() {
+        for b in &spans[k + 1..] {
+            assert!(a.1 < b.0 || b.1 < a.0, "tables overlap: {spans:?}");
+        }
+    }
+    for i in (0..2 * BLOCK + 1).filter(|&i| i != label) {
+        assert!(spans.iter().any(|&(s, e)| s <= i && i <= e), "row {i} left out of every table: {spans:?}");
+    }
+}

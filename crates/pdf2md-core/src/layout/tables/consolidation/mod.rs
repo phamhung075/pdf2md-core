@@ -258,8 +258,11 @@ pub fn merge_complementary_columns(
         //      advances are correct, because tightly-packed header cells end
         //      within a fraction of a point of the next ruler.
         // 2) the two rulers are a tight pair (much closer to each other than to
-        //    the next ruler) and only one of them has a header cell — absorbs
-        //    a header column whose value is indented into a second ruler.
+        //    the next ruler) — absorbs a header column whose value is indented
+        //    into a second ruler, and a row stub split over a year and a period
+        //    position. No header test: `never_cooccur` already rules out a pair
+        //    with a header cell over each column, and a band label or an
+        //    empty first row says nothing about the pair.
         let never_cooccur = table_rows
             .iter()
             .all(|r| r[c].trim().is_empty() || r[c + 1].trim().is_empty());
@@ -281,12 +284,8 @@ pub fn merge_complementary_columns(
         };
         let r_gap = r1 - r0;
         let is_tight_pair = r_gap < next_ruler_gap * 0.75;
-        let one_has_no_header = !table_rows.is_empty()
-            && (table_rows[0][c].trim().is_empty()
-                != table_rows[0][c + 1].trim().is_empty());
 
-        let should_merge =
-            never_cooccur && (extends_into || (is_tight_pair && one_has_no_header));
+        let should_merge = never_cooccur && (extends_into || is_tight_pair);
 
         if should_merge {
             for r in table_rows.iter_mut() {
@@ -296,6 +295,9 @@ pub fn merge_complementary_columns(
                 r.remove(c + 1);
             }
             current_rulers.remove(c + 1);
+            // The merge widened the gap right of `c - 1`'s pair: re-judge it
+            // (a stub split by a now-absorbed sliver column is a tight pair).
+            c = c.saturating_sub(1);
             continue;
         }
         c += 1;
