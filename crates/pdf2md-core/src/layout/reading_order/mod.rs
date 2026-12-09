@@ -25,7 +25,7 @@ use band_repair::*;
 mod staggered;
 mod side_by_side;
 mod side_by_side_text;
-pub(crate) use side_by_side::{split_side_by_side, PageRegion};
+pub(crate) use side_by_side::{split_side_by_side_charts, PageRegion};
 pub(crate) use side_by_side_text::{is_prose, is_value_token};
 use staggered::*;
 mod zones;

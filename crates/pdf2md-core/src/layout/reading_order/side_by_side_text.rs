@@ -63,13 +63,40 @@ pub(crate) fn is_prose(rows: &[Vec<Span>]) -> bool {
     let lo = extents.iter().map(|e| e.0).fold(f64::INFINITY, f64::min);
     let hi = extents.iter().map(|e| e.1).fold(f64::NEG_INFINITY, f64::max);
     let full = extents.iter().filter(|e| e.1 - e.0 >= PROSE_FULL_LINE_FRACTION * (hi - lo)).count();
-    let words: usize = rows
-        .iter()
-        .map(|r| {
-            let text: String = r.iter().map(|s| s.text.as_str()).collect::<Vec<_>>().join(" ");
-            text.split_whitespace().filter(|w| w.chars().filter(|c| c.is_alphabetic()).count() >= 2).count()
-        })
-        .sum();
+    // Words of each line counted run by run and across the line's word gaps,
+    // whichever reads more: a line cut into runs at kerning points mid-word
+    // keeps the run count it always had, and a line drawn glyph by glyph
+    // (single letters, no word in any run) is counted by its word gaps.
+    let words: usize = rows.iter().map(|r| prose_words(&run_text(r)).max(prose_words(&line_words(r)))).sum();
     words as f64 / rows.len() as f64 >= PROSE_WORDS_PER_LINE
         && full as f64 >= PROSE_FULL_LINE_SHARE * extents.len() as f64
+}
+
+/// Words of at least two letters.
+fn prose_words(text: &str) -> usize {
+    text.split_whitespace().filter(|w| w.chars().filter(|c| c.is_alphabetic()).count() >= 2).count()
+}
+
+/// A line's runs, each read as its own words.
+fn run_text(line: &[Span]) -> String {
+    line.iter().map(|s| s.text.as_str()).collect::<Vec<_>>().join(" ")
+}
+
+/// A line's text with a space only where its runs leave a word gap: a
+/// producer that kerns a justified line glyph by glyph draws each glyph as a
+/// run of its own, and a space between every run would read each word as a
+/// string of letters (no word of prose at all).
+fn line_words(line: &[Span]) -> String {
+    let mut order: Vec<&Span> = line.iter().collect();
+    order.sort_by(|a, b| a.x.partial_cmp(&b.x).unwrap_or(std::cmp::Ordering::Equal));
+    let mut out = String::new();
+    let mut end: Option<f64> = None;
+    for s in order {
+        if end.is_some_and(|e| s.x - e > WORD_GAP_EM * s.size) {
+            out.push(' ');
+        }
+        out.push_str(&s.text);
+        end = Some(s.x + s.word_advance);
+    }
+    out
 }

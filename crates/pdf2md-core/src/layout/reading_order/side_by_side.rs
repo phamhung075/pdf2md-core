@@ -19,6 +19,7 @@
 
 use super::*;
 use super::side_by_side_text::{is_prose, is_value_side, is_value_token};
+use crate::layout::charts::ChartBlock;
 
 /// Two runs closer than this many ems (of the later run's size) between the
 /// first's advance end and the second's origin touch.
@@ -30,17 +31,6 @@ const MARGIN_FRACTION: f64 = 0.06;
 /// A rule this many ems below a baseline is clear of its descenders (an
 /// underline sits closer).
 const RULE_CLEARANCE_EM: f64 = 0.3;
-/// A band closed by a line within this many body ems of its last baseline,
-/// with a table row among the next `HEAD_LOOKAHEAD` lines, is that table's
-/// header. A table row has `MIN_CELL_GAPS` gaps of `CELL_GAP_EM` body ems.
-const BAND_CLEARANCE_EM: f64 = 2.5;
-const HEAD_LOOKAHEAD: usize = 2;
-const MIN_CELL_GAPS: usize = 2;
-const CELL_GAP_EM: f64 = 1.0;
-/// Consecutive label-only rows a table body may hold between value rows.
-const MAX_BODY_LABEL_ROWS: usize = 2;
-/// A table body row is at least this share value tokens.
-const VALUE_ROW_SHARE: f64 = 0.5;
 /// A band spans at least this many body ems from its first to its last
 /// baseline: a table's staggered multi-line header (a few lines whose labels
 /// sit on their own baselines) is no region of its own.
@@ -150,12 +140,32 @@ struct Frame<'a> {
     page_height: f64,
     /// Drawn horizontal rules `(y, x0, x1)`.
     rules: &'a [(f64, f64, f64)],
+    /// The page's charts, whose text left the lines for one placeholder line
+    /// each (`split_charts`).
+    charts: &'a [ChartBlock],
 }
 
 impl Frame<'_> {
     fn in_margin(&self, line: &[Span]) -> bool {
         let y = line.first().map_or(0.0, |s| s.y);
         y > self.page_height * (1.0 - MARGIN_FRACTION) || y < self.page_height * MARGIN_FRACTION
+    }
+
+    /// Whether `line`, under the lines `above` it, is page furniture: in the
+    /// margin and not a paragraph's leading below the nearest line above it
+    /// that it shares ink columns with (body text set low on the page runs on
+    /// down to its last line; a folio under the shorter column is no line of
+    /// the longer one beside it).
+    fn foot(&self, above: &[Vec<Span>], line: &[Span]) -> bool {
+        if !self.in_margin(line) {
+            return false;
+        }
+        let inks = line_inks(line);
+        let overlaps = |l: &&Vec<Span>| line_inks(l).iter().any(|a| inks.iter().any(|b| a.0 < b.1 && b.0 < a.1));
+        let (Some(p), Some(l)) = (above.iter().rev().find(overlaps).and_then(|p| p.first()), line.first()) else {
+            return true;
+        };
+        p.y - l.y > CONTINUATION_GAP_EM * l.size.max(p.size)
     }
 
     /// Free intervals that can still be a gutter: wide enough, midpoint in the
@@ -186,6 +196,14 @@ impl Frame<'_> {
         self.gutters(&f)
     }
 
+    /// The chart a line is the placeholder of.
+    fn chart_of(&self, line: &[Span]) -> Option<&ChartBlock> {
+        match line {
+            [s] => self.charts.iter().find(|c| c.placeholder == s.text),
+            _ => None,
+        }
+    }
+
     fn cut(&self, free: &[(f64, f64)], line: &[Span]) -> Vec<(f64, f64)> {
         let mut f = free.to_vec();
         for (a, b) in line_inks(line) {
@@ -197,10 +215,21 @@ impl Frame<'_> {
 
 /// Split a page's lines into side-by-side regions. `None` when no band was
 /// found (the page keeps its single whole-page reading).
+#[cfg(test)]
 pub(crate) fn split_side_by_side(
     lines: &[Vec<Span>],
     page_height: f64,
     rules: &[(f64, f64, f64)],
+) -> Option<Vec<PageRegion>> {
+    split_side_by_side_charts(lines, page_height, rules, &[])
+}
+
+/// [`split_side_by_side`] on a page whose `charts` left its lines.
+pub(crate) fn split_side_by_side_charts(
+    lines: &[Vec<Span>],
+    page_height: f64,
+    rules: &[(f64, f64, f64)],
+    charts: &[ChartBlock],
 ) -> Option<Vec<PageRegion>> {
     let inks: Vec<(f64, f64)> = lines.iter().flat_map(|l| line_inks(l)).collect();
     let x0 = inks.iter().map(|e| e.0).fold(f64::INFINITY, f64::min);
@@ -210,14 +239,25 @@ pub(crate) fn split_side_by_side(
     }
     let body = body_size_for(lines);
     let min_gutter = MIN_GUTTER_EM * body;
-    let frame = Frame { x0, x1, min_gutter, body, page_height, rules };
+    let frame = Frame { x0, x1, min_gutter, body, page_height, rules, charts };
 
     let mut regions = Vec::new();
     let mut full: Vec<Vec<Span>> = Vec::new();
     let mut i = 0;
     while i < lines.len() {
         let Some(band) = band_at(lines, i, &frame) else {
-            full.push(lines[i].clone());
+            // Margin lines under a band (a signature set low, a folio) are
+            // furniture, each read on its own: run together they would read
+            // as one paragraph.
+            let under_band = regions.iter().any(|r| matches!(r, PageRegion::Split { .. }));
+            if under_band && frame.in_margin(&lines[i]) {
+                if !full.is_empty() {
+                    regions.push(PageRegion::Full(std::mem::take(&mut full)));
+                }
+                regions.push(PageRegion::Full(vec![lines[i].clone()]));
+            } else {
+                full.push(lines[i].clone());
+            }
             i += 1;
             continue;
         };
@@ -287,7 +327,7 @@ fn band_at(lines: &[Vec<Span>], i: usize, frame: &Frame) -> Option<Band> {
         return None;
     }
     let mut end = i + 1;
-    while end < lines.len() && !frame.in_margin(&lines[end]) {
+    while end < lines.len() && !frame.foot(&lines[i..end], &lines[end]) {
         let next = frame.cut(&frame.cut_rules(&free, &lines[end - 1], &lines[end]), &lines[end]);
         if next.is_empty() {
             break;
@@ -308,16 +348,21 @@ fn band_at(lines: &[Vec<Span>], i: usize, frame: &Frame) -> Option<Band> {
         .collect();
     let height = lines[i].first().zip(lines[end - 1].first()).map_or(0.0, |(a, b)| a.y - b.y);
     let accepted = height >= MIN_BAND_HEIGHT_EM * frame.body
-        && !heads_table(lines, i, end, &frame)
+        && !table::heads_table(lines, i, end, &frame)
         && left.len() >= MIN_SIDE_LINES
         && right.len() >= MIN_SIDE_LINES
-        && ((is_prose(&left) && is_prose(&right))
+        && ((columns::reads_as_prose_columns(&left, frame) && columns::reads_as_prose_columns(&right, frame))
             || (baselines_independent(&two_sided)
                 && !is_value_side(&left)
                 && !is_value_side(&right)));
     if !accepted {
         return Some(Band { end, tail: Vec::new(), halves: None });
     }
+    // Opening one-sided lines a block gap above their side (a running head,
+    // a stray label) are read before the band, closing charts drawn across
+    // the gutter after it.
+    let head = tail::body_start(lines, i, end, gx, frame);
+    let (above, i, end) = (lines[i..head].to_vec(), head, tail::body_end(lines, head, end, gx, frame));
     // A full-width paragraph just above the band runs on into its left side:
     // those left halves belong to the paragraph, not to the left region.
     let tail_len = if i > 0 && crosses(&lines[i - 1], gx) {
@@ -331,7 +376,7 @@ fn band_at(lines: &[Vec<Span>], i: usize, frame: &Frame) -> Option<Band> {
     } else {
         0
     };
-    let (tail, _) = split_lines(&lines[i..i + tail_len], gx);
+    let tail: Vec<Vec<Span>> = above.into_iter().chain(split_lines(&lines[i..i + tail_len], gx).0).collect();
     let (_, tail_right) = split_lines(&lines[i..i + tail_len], gx);
     let (mut left, rest_right) = split_lines(&lines[i + tail_len..end], gx);
     let mut right: Vec<Vec<Span>> = tail_right.into_iter().chain(rest_right).collect();
@@ -373,56 +418,6 @@ fn run_on(lines: &[Vec<Span>], end: usize, left: &[Vec<Span>], right: &[Vec<Span
         n += 1;
     }
     Some((prose_left, n))
-}
-
-/// Whether the band `start..end` is a table's staggered header: the line
-/// closing it starts within `BAND_CLEARANCE_EM` body ems of the band's last
-/// baseline, a table row is among the `HEAD_LOOKAHEAD` lines from there, and
-/// the table rows below (across up to `MAX_BODY_LABEL_ROWS` label-only rows
-/// at a time) run deeper than the band (a header is shorter than the body it
-/// heads; a long grid of dates and names is no header).
-fn heads_table(lines: &[Vec<Span>], start: usize, end: usize, frame: &Frame) -> bool {
-    let first_y = |l: &Vec<Span>| l.first().map(|s| s.y);
-    let (Some(top), Some(last), Some(next)) =
-        (first_y(&lines[start]), first_y(&lines[end - 1]), lines.get(end).and_then(first_y))
-    else {
-        return false;
-    };
-    if last - next > BAND_CLEARANCE_EM * frame.body {
-        return false;
-    }
-    let Some(first_row) = lines[end..].iter().take(HEAD_LOOKAHEAD).position(|l| is_grid_row(l, frame.body)) else {
-        return false;
-    };
-    // The body runs on across label-only rows (a `Total` line over its
-    // values, a section label): a few of them in a row do not end it.
-    let mut body_bottom = next;
-    let mut labels = 0;
-    for l in &lines[end + first_row..] {
-        if is_grid_row(l, frame.body) {
-            body_bottom = first_y(l).map_or(body_bottom, |y| body_bottom.min(y));
-            labels = 0;
-        } else {
-            labels += 1;
-            if labels > MAX_BODY_LABEL_ROWS {
-                break;
-            }
-        }
-    }
-    next - body_bottom > top - last
-}
-
-/// Whether a line is a table body row: several runs apart by cell-wide gaps,
-/// mostly values (a directory line of names is no table row).
-fn is_grid_row(line: &[Span], body: f64) -> bool {
-    let tokens: Vec<&str> = line.iter().flat_map(|s| s.text.split_whitespace()).collect();
-    let values = tokens.iter().filter(|t| is_value_token(t)).count();
-    if (values as f64) < VALUE_ROW_SHARE * tokens.len() as f64 {
-        return false;
-    }
-    let mut inks = line_inks(line);
-    inks.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
-    inks.windows(2).filter(|p| p[1].0 - p[0].1 >= CELL_GAP_EM * body).count() >= MIN_CELL_GAPS
 }
 
 /// Whether a line has ink on both sides of `gx` or across it.
@@ -480,7 +475,14 @@ fn baselines_independent(two_sided: &[(f64, f64)]) -> bool {
 
 #[path = "side_by_side_tail.rs"]
 mod tail;
+#[path = "side_by_side_columns.rs"]
+mod columns;
+#[path = "side_by_side_table.rs"]
+mod table;
 
 #[cfg(test)]
 #[path = "side_by_side_tests.rs"]
 mod tests;
+#[cfg(test)]
+#[path = "side_by_side_band_tests.rs"]
+mod band_tests;

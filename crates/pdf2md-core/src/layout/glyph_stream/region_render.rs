@@ -7,7 +7,7 @@
 
 use super::*;
 use crate::layout::reading_order::{
-    body_size_for, is_prose, is_value_token, scope_page_body_size, split_side_by_side, PageRegion,
+    body_size_for, is_prose, is_value_token, scope_page_body_size, split_side_by_side_charts, PageRegion,
 };
 use crate::layout::tables::TableHit;
 
@@ -21,6 +21,8 @@ pub(super) struct RegionCtx<'a> {
     pub cell_rects: &'a [(f64, f64, f64, f64)],
     pub page_height: f64,
     pub page_width: f64,
+    /// The page's charts (their text left the lines for placeholders).
+    pub charts: &'a [crate::layout::charts::ChartBlock],
 }
 
 /// Nesting limit of the side-by-side split: a half can itself hold two
@@ -71,7 +73,7 @@ fn reads_as_table(h: &TableHit) -> bool {
 /// measured against the whole page's body size. Returns the text and every
 /// recovered table.
 pub(super) fn render_page_regions(ctx: &RegionCtx, lines: &mut Vec<Vec<Span>>) -> (String, Vec<TableHit>) {
-    let regions = if ctx.detect_layout { split_side_by_side(lines, ctx.page_height, ctx.underline_segs) } else { None };
+    let regions = if ctx.detect_layout { split_side_by_side_charts(lines, ctx.page_height, ctx.underline_segs, ctx.charts) } else { None };
     let Some(regions) = regions else {
         return render_region(ctx, lines, false);
     };
@@ -90,7 +92,7 @@ fn render_regions(
     all_hits: &mut Vec<TableHit>,
 ) {
     let run = |mut region: Vec<Vec<Span>>, parts: &mut Vec<String>, all_hits: &mut Vec<TableHit>| {
-        let nested = if depth < MAX_REGION_DEPTH { split_side_by_side(&region, ctx.page_height, ctx.underline_segs) } else { None };
+        let nested = if depth < MAX_REGION_DEPTH { split_side_by_side_charts(&region, ctx.page_height, ctx.underline_segs, ctx.charts) } else { None };
         if let Some(nested) = nested {
             render_regions(ctx, nested, depth + 1, parts, all_hits);
             return;
@@ -136,6 +138,7 @@ fn render_region(ctx: &RegionCtx, lines: &mut Vec<Vec<Span>>, prose_column: bool
         cell_rects,
         page_height,
         page_width,
+        ..
     } = *ctx;
     let mut hits = if detect_tables {
         find_tables(&lines)

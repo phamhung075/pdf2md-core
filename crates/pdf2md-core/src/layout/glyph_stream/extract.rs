@@ -275,6 +275,7 @@ pub fn extract_page_glyphs(
         cell_rects: &cell_rects,
         page_height,
         page_width,
+        charts: &charts,
     };
     let (mut text, hits) = render_page_regions(&ctx, &mut lines);
     let table_rendered = !hits.is_empty();

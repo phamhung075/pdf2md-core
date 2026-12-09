@@ -170,6 +170,10 @@ mod regression_tests_side_by_side_prose;
 #[cfg(test)]
 mod regression_tests_side_by_side_refine;
 #[cfg(test)]
+mod regression_tests_three_columns;
+#[cfg(test)]
+mod regression_tests_text_table_columns;
+#[cfg(test)]
 mod cm_fragment_fixture;
 #[cfg(test)]
 mod cm_directory_fixture;
