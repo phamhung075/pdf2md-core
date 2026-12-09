@@ -337,7 +337,11 @@ pub(super) fn walk_content(
                         );
                     } else {
                         last_pos_show = false;
-                        ctm_join.before_show(out, &tp);
+                        ctm_join.before_show(out, &tp, || {
+                            let mut next = String::new();
+                            show_text(&mut next, &codecs[ci].1, &op.operands);
+                            next
+                        });
                         walker_gap(out, &tp);
                         break_column_if_above(out, &tp);
                         show_text(out, &codecs[ci].1, &op.operands);
@@ -394,9 +398,6 @@ pub(super) fn walk_content(
                 let push_break = !last_pos_show && !ends_with_ws(out);
                 if push_break {
                     out.push('\n');
-                }
-                if op.operator.as_str() == "ET" {
-                    ctm_join.at_et(out, push_break);
                 }
                 if op.operator.as_str() == "T*" {
                     prev_pos = None;
@@ -461,6 +462,10 @@ pub(super) fn walk_content(
         }
         if matches!(op.operator.as_str(), "Tj" | "TJ" | "'" | "\"") {
             actual_text.rewrite_tail(out, show_start);
+            if !pos_mode && matches!(op.operator.as_str(), "Tj" | "TJ") {
+                ctm_join.note_output(out);
+            }
         }
     }
+    ctm_join.finish(out);
 }

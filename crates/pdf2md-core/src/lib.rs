@@ -182,6 +182,10 @@ mod cm_directory_fixture;
 #[cfg(test)]
 mod regression_tests_cm_fragments;
 #[cfg(test)]
+mod td_fragment_fixture;
+#[cfg(test)]
+mod regression_tests_td_fragments;
+#[cfg(test)]
 mod running_furniture_tests;
 #[cfg(test)]
 mod running_furniture_year_tests;
