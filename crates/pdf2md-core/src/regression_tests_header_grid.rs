@@ -81,7 +81,7 @@ const ROWS: [(&str, [&str; 5]); 5] = [
     ("Sample securities", ["28,876", "25,373", "3,410", "13.8", "644.2"]),
 ];
 
-fn page() -> String {
+pub(crate) fn page() -> String {
     let mut out = String::new();
     out.push_str(&format!("0 0.33 0.55 rg {:.2} {:.2} {:.2} {:.2} re f\n", EDGES[0], HEADER_TOP, EDGES[6] - EDGES[0], TITLE_TOP - HEADER_TOP));
     out.push_str(&format!("1 g BT /F2 9 Tf 1 0 0 1 96 687.5 Tm ({}) Tj ET\n", pdf_string("Table 7.1. Activity in sample services, 2022-24")));

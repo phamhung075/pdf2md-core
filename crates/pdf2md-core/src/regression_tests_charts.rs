@@ -37,6 +37,10 @@ pub(crate) struct Page {
 }
 
 impl Page {
+    /// The page's content stream.
+    pub(crate) fn content(&self) -> String {
+        self.ops.join("\n")
+    }
     pub(crate) fn text(&mut self, bold: bool, size: f64, x: f64, y: f64, s: &str) {
         let font = if bold { "F2" } else { "F1" };
         self.ops.push(format!("BT /{font} {size} Tf 1 0 0 1 {x:.2} {y:.2} Tm ({}) Tj ET", pdf_string(s)));
@@ -209,7 +213,7 @@ pub(crate) const PARAS: [&str; 3] = [
 /// Heading over a narrow text column; a sidebar beside it holds a framed
 /// column chart over a framed stacked chart, so the chart labels outnumber
 /// the body lines (the shape that drags a mode-based body size down).
-fn chart_beside_prose() -> Page {
+pub(crate) fn chart_beside_prose() -> Page {
     let mut p = Page::default();
     p.text(true, 20.0, 40.0, 740.0, "Annual Revenue Review");
     let mut y = 700.0;

@@ -153,35 +153,3 @@ pub(super) fn scan_content_signals(
         }
     }
 }
-
-/// Rotate every span of a dominantly vertical page upright so the ordinary
-/// horizontal pipeline can read it. `upward` selects the reading direction:
-/// `(x, y) -> (y, -x)` for text drawn bottom-to-top, `(-y, x)` for top-to-bottom.
-/// The rotated spans are translated to a `(0,0)` origin and `Span::is_vertical`
-/// is cleared; the returned value is the new display height.
-pub(super) fn rotate_spans_upright(spans: &mut [Span], upward: bool) -> f64 {
-    let mut min_x = f64::INFINITY;
-    let mut min_y = f64::INFINITY;
-    let mut max_y = f64::NEG_INFINITY;
-    for s in spans.iter_mut() {
-        let (nx, ny) = if upward {
-            (s.y, -s.x)
-        } else {
-            (-s.y, s.x)
-        };
-        s.x = nx;
-        s.y = ny;
-        s.is_vertical = false;
-        min_x = min_x.min(nx);
-        min_y = min_y.min(ny);
-        max_y = max_y.max(ny);
-    }
-    if !min_x.is_finite() || !min_y.is_finite() {
-        return 0.0;
-    }
-    for s in spans.iter_mut() {
-        s.x -= min_x;
-        s.y -= min_y;
-    }
-    (max_y - min_y).max(1.0)
-}

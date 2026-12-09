@@ -69,3 +69,21 @@ fn a_footer_that_keeps_to_its_band_is_still_tagged() {
     let footers = kinds_of(&blocks, FOOTER).iter().filter(|k| *k == "footer").count();
     assert_eq!(footers, 4, "{:?}", kinds_of(&blocks, FOOTER));
 }
+
+/// A table's caption repeated word for word at the top of its continuation
+/// pages (a landscape appendix table running over many sheets) is the table's
+/// caption, not a running header: dropping it lost the caption of every
+/// continuation page. A running header that merely starts with the word
+/// "Table" ("Table of Contents") is still furniture.
+#[test]
+fn a_repeated_table_caption_is_not_a_running_header() {
+    const CAPTION: &str = "Table A-2.";
+    const HEADER: &str = "Table of Contents";
+    let mut blocks = Vec::new();
+    for page in 1..=4 {
+        blocks.extend(page_blocks(page, &[(TOP_Y, CAPTION), (TOP_Y - 15.0, HEADER)]));
+    }
+    tag_running_furniture(&mut blocks);
+    assert!(kinds_of(&blocks, CAPTION).iter().all(|k| k == "body"), "{:?}", kinds_of(&blocks, CAPTION));
+    assert!(kinds_of(&blocks, HEADER).iter().all(|k| k == "header"), "{:?}", kinds_of(&blocks, HEADER));
+}

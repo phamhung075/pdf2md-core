@@ -193,3 +193,9 @@ mod page_counter_of_tests;
 mod running_folio_evidence_tests;
 #[cfg(test)]
 mod running_tab_folio_tests;
+#[cfg(test)]
+mod sideways_fixture;
+#[cfg(test)]
+mod regression_tests_sideways_footer;
+#[cfg(test)]
+mod regression_tests_sideways_rules;

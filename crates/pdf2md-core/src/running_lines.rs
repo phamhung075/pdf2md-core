@@ -393,8 +393,10 @@ pub(super) fn tag_running_furniture(blocks: &mut [layout::DocBlock]) -> NumberFu
     for b in blocks.iter().filter(|b| year_edge(b) && numbered.contains(&b.page) && on_folio_line(b, blocks)) {
         year_pages.entry(norm(&b.text)).or_default().insert(b.page);
     }
+    // A table caption repeated on its continuation pages is content.
     let admissible = |b: &layout::DocBlock| -> bool {
         b.text.chars().any(|c| c.is_alphabetic())
+            && crate::xpage::caption_id(&b.text).is_none()
             && (!carries_data_value(&b.text)
                 || (year_edge(b)
                     && (numbered.contains(&b.page)

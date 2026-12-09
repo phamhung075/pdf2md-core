@@ -22,6 +22,8 @@ mod actual_text_span;
 use actual_text_span::apply_actual_text;
 mod signals;
 pub(crate) use signals::*;
+mod upright;
+use upright::*;
 mod extract;
 mod region_render;
 use region_render::*;
@@ -235,3 +237,5 @@ mod tests_part3;
 mod span_api_tests;
 #[cfg(test)]
 mod type3_metrics_tests;
+#[cfg(test)]
+mod upright_tests;

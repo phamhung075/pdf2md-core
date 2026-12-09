@@ -142,10 +142,10 @@ pub fn extract_page_glyphs(
     let prefix = extract_glyph_prefix(doc, page_id)?;
     let GlyphPrefix {
         mut spans,
-        underline_segs,
-        vertical_segs,
-        cell_rects,
-        ink,
+        mut underline_segs,
+        mut vertical_segs,
+        mut cell_rects,
+        mut ink,
         vertical_up_chars,
         vertical_down_chars,
         mut page_height,
@@ -162,13 +162,24 @@ pub fn extract_page_glyphs(
     // upright and run the normal horizontal pipeline. A horizontal-majority
     // page keeps the existing margin behaviour for its minority vertical runs
     // (side stamps, letterheads).
+    // The page's rules turn with its text; text set across it (a running
+    // footer along the sheet's edge) is read in its own frame after the body.
     let total_chars: usize = spans.iter().map(|s| s.text.chars().count()).sum();
     let vertical_chars = vertical_up_chars + vertical_down_chars;
+    let mut cross = CrossText::default();
     if total_chars > 0 && vertical_chars * 5 >= total_chars * 3 {
-        let old_height = page_height;
-        page_height = rotate_spans_upright(&mut spans, vertical_up_chars >= vertical_down_chars);
+        let (old_height, old_width) = (page_height, page_width);
+        let rules = PageRules {
+            underline_segs: &mut underline_segs,
+            vertical_segs: &mut vertical_segs,
+            cell_rects: &mut cell_rects,
+            ink: &mut ink,
+        };
+        let upright = turn_page_upright(&mut spans, vertical_up_chars >= vertical_down_chars, rules);
+        page_height = upright.page_height;
         // Rotating a dominantly-vertical page upright swaps its display box.
         page_width = old_height;
+        cross = read_cross_text(&upright.cross_spans, old_height, old_width, detect_layout);
     }
 
     let (horizontal_spans, vertical_spans): (Vec<Span>, Vec<Span>) =
@@ -297,6 +308,9 @@ pub fn extract_page_glyphs(
     if detect_tables && !hits.is_empty() {
         append_table_zones(&mut blocks, &hits);
     }
+
+    append_cross_text(&mut text, &cross.text);
+    append_cross_blocks(&mut blocks, cross.blocks);
 
     if !vertical_text.is_empty() {
         // Side furniture/margin stamps stay out of the reading-order body text
