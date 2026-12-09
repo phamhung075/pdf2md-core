@@ -27,6 +27,7 @@
 
 mod detect;
 mod gutter;
+mod header_frame;
 mod model;
 mod rows;
 mod stack;
@@ -35,6 +36,7 @@ use model::{
     build_frame_table, row_rules_of, frame_encloses_single_cells, frame_is_cell_grid, hit_folds_values_only, is_grid_frame,
 };
 use detect::find_frames;
+use header_frame::with_body_below;
 use rows::build_row;
 use stack::split_stacked_hits;
 use strip::{classify_excluded_strip, StripKind};
@@ -414,6 +416,11 @@ pub fn apply_ruled_frame_model_with_rules(
             built.iter().map(|h| h.start).min().unwrap_or(0),
             built.iter().map(|h| h.end).max().unwrap_or(0),
         );
+        // A frame no hit fed whose rules stop at the header band must not cut
+        // off the text-aligned table running on below it: the rows below it
+        // are scanned as the body that header heads.
+        let built = if covered.is_empty() { with_body_below(lines, &frames, fi, &hits, built) } else { built };
+        let end = built.iter().map(|h| h.end).max().unwrap_or(end);
         // A single re-cut must not start below the hit it replaces (its header
         // would fall outside the new range) or end above it.
         if covered.len() == 1 {
@@ -441,3 +448,11 @@ pub fn apply_ruled_frame_model_with_rules(
 #[cfg(test)]
 #[path = "ruled_frame/tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "ruled_frame/header_frame_tests.rs"]
+mod header_frame_tests;
+
+#[cfg(test)]
+#[path = "ruled_frame/header_frame_dash_tests.rs"]
+mod header_frame_dash_tests;
