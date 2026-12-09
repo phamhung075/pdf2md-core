@@ -149,3 +149,85 @@ fn a_year_header_over_value_rows_is_not_an_axis() {
     let toks = tokenize(&lines);
     assert!(find_axes(&toks, &ink).is_empty(), "a table's year header is not a category axis");
 }
+
+/// Per-glyph `Tc` (device points) of a long tracked footnote run: `0.005 Tc`
+/// under a 6.5 pt text matrix.
+const FOOTNOTE_TRACKING: f64 = 0.0325;
+
+/// A run whose `Tc` tracking is folded into `word_advance` only.
+fn tracked(text: &str, x: f64, y: f64, size: f64) -> Span {
+    let mut s = span(text, x, y, size);
+    s.word_advance = s.advance + FOOTNOTE_TRACKING * text.chars().count() as f64;
+    s
+}
+
+#[test]
+fn a_tracked_run_continued_at_its_tracked_end_is_one_token() {
+    // A producer splits a TJ array mid-word (`(…attained by studen)(ts. While)`)
+    // and draws the second string at the first one's tracked end. Over 120+
+    // glyphs the tracking alone puts that start ~4 pt past the drawn glyphs,
+    // wider than a token gap, though no space separates the two strings.
+    let head = "score, derived from student responses to assessment items, that summarizes the overall level of performance attained by studen";
+    let first = tracked(head, 69.7, 303.8, 6.5);
+    let next_x = first.x + first.word_advance;
+    let lines = vec![vec![first, tracked("ts. While NAEP", next_x, 303.8, 6.5)]];
+    let toks = tokenize(&lines);
+    assert_eq!(toks.len(), 1, "{toks:?}");
+    assert!(toks[0].text.ends_with("attained by students. While NAEP"), "{}", toks[0].text);
+}
+
+#[test]
+fn a_label_a_token_gap_past_the_tracked_end_is_its_own_token() {
+    // Guard: the tracked end must not swallow a real label gap.
+    let first = tracked("Assessment year", 100.0, 200.0, 6.5);
+    let next_x = first.x + first.word_advance + 1.0 * 6.5;
+    let lines = vec![vec![first, tracked("2023", next_x, 200.0, 6.5)]];
+    let toks = tokenize(&lines);
+    assert_eq!(toks.len(), 2, "{toks:?}");
+}
+
+#[test]
+fn a_space_widened_by_word_spacing_still_ends_a_token() {
+    // A running header draws `Asset Valuations ` with a `Tw`-widened trailing
+    // space reaching exactly to the page number: two tokens, as before.
+    let mut head = span("Asset Valuations ", 100.0, 40.0, 8.0);
+    head.word_advance = head.advance + 16.0;
+    let folio = span("7", head.x + head.word_advance, 40.0, 8.0);
+    let toks = tokenize(&vec![vec![head, folio]]);
+    assert_eq!(toks.len(), 2, "{toks:?}");
+}
+
+#[test]
+fn ticks_spaced_by_wide_tracking_stay_separate_tokens() {
+    // Axis ticks drawn with a word-sized `Tc`: the next tick starts at the
+    // previous one's tracked end, but that tracking is a label space.
+    let mut zero = span("0", 100.0, 40.0, 8.0);
+    zero.word_advance = zero.advance + 30.0;
+    let ten = span("10", zero.x + zero.word_advance, 40.0, 8.0);
+    let toks = tokenize(&vec![vec![zero, ten]]);
+    assert_eq!(toks.len(), 2, "{toks:?}");
+}
+
+#[test]
+fn a_lightly_tracked_tick_a_label_gap_away_stays_separate() {
+    // `2000` then `2004` a little past the token gap from the glyphs and a
+    // little inside it from the tracked end: not a continuation.
+    let mut first = span("2000", 100.0, 40.0, 8.0);
+    first.word_advance = first.advance + 0.5;
+    let next = span("2004", first.x + first.advance + 5.16, 40.0, 8.0);
+    let toks = tokenize(&vec![vec![first, next]]);
+    assert_eq!(toks.len(), 2, "{toks:?}");
+}
+
+#[test]
+fn a_kerned_continuation_inside_a_word_space_is_one_token() {
+    // `(…ultra périphériques appar)(tenant à l'UE)`: the second string starts
+    // a kerning pair (0.07 em) past the first one's tracked end, under a word
+    // space, while its glyph-end gap passes the token gap.
+    let mut first = span("Champ : France et regions ultra peripheriques appar", 60.0, 120.0, 6.0);
+    first.word_advance = first.advance + 5.46;
+    let next_x = first.x + first.word_advance + 0.443;
+    let toks = tokenize(&vec![vec![first, span("tenant a l'UE", next_x, 120.0, 6.0)]]);
+    assert_eq!(toks.len(), 1, "{toks:?}");
+    assert!(toks[0].text.ends_with("appartenant a l'UE"), "{}", toks[0].text);
+}

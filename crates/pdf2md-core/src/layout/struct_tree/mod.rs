@@ -249,6 +249,8 @@ fn count_mcids(nodes: &[Node], map: &HashMap<usize, McidText>, resolved: &mut us
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
+mod tests_map_labels;
+#[cfg(test)]
 mod actual_text_tests;
 #[cfg(test)]
 mod text_gstate_tests;

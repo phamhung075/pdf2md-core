@@ -84,6 +84,11 @@ pub(super) fn is_fraction_bar(line: RuleSeg, num_line: &[Span], den_line: &[Span
     if num_len == 0 || den_len == 0 || num_len > MAX_FRACTION_TEXT_CHARS || den_len > MAX_FRACTION_TEXT_CHARS {
         return false;
     }
+    // A drawn bar is the strongest evidence of math, so only an amount (whose
+    // `$` would also break the LaTeX) vetoes it; map codes are bar-less.
+    if holds_currency(&render_cell_plain(num_line)) || holds_currency(&render_cell_plain(den_line)) {
+        return false;
+    }
     // The bar must be horizontally near the numerator/denominator (centred),
     // and overlap them.
     let num_overlap = overlap(nx0, nx1, bx0, bx1);
@@ -199,6 +204,49 @@ fn holds_word(text: &str) -> bool {
     })
 }
 
+/// Length range of a region code ("WA", "DE", "FSM") printed over its value.
+const MIN_CODE_CAPITALS: usize = 2;
+const MAX_CODE_CAPITALS: usize = 3;
+/// Currency signs: an amount is a value label, never a fraction side, and a
+/// raw `$` inside `$...$` breaks the LaTeX.
+const CURRENCY_SIGNS: [char; 5] = ['$', '€', '£', '¥', '¢'];
+/// Non-digit characters a printed map value may carry ("8.5%", "-3", "1,204").
+const VALUE_MARKS: [char; 4] = ['.', ',', '%', '-'];
+/// Symbols a statistical map prints in place of a value: "—" not available,
+/// "‡" reporting standards not met.
+const NO_DATA_MARKS: [char; 2] = ['—', '‡'];
+
+fn holds_currency(text: &str) -> bool {
+    text.chars().any(|c| CURRENCY_SIGNS.contains(&c))
+}
+
+/// A region code: nothing but [`MIN_CODE_CAPITALS`]..=[`MAX_CODE_CAPITALS`]
+/// ASCII capitals.
+fn is_region_code(text: &str) -> bool {
+    let t = text.trim();
+    (MIN_CODE_CAPITALS..=MAX_CODE_CAPITALS).contains(&t.chars().count()) && t.chars().all(|c| c.is_ascii_uppercase())
+}
+
+/// A printed value: digits plus decimal, grouping, percent and sign marks
+/// only (currency is caught by [`holds_currency`]), or a no-data symbol.
+fn is_plain_value(text: &str) -> bool {
+    let t = text.trim();
+    NO_DATA_MARKS.iter().any(|m| t.chars().eq(std::iter::once(*m)))
+        || t.chars().all(|c| c.is_ascii_digit() || VALUE_MARKS.contains(&c))
+}
+
+/// True when a bar-less stack reads as a map label rather than math: either
+/// side carries a currency sign, or one side is a region code and the other a
+/// plain value. A choropleth map prints each code centred over its value ("WA"
+/// over "14", "CA" over "$22.0"), which passes every geometric test a fraction
+/// does; "RT" over "nF" is letters over letters and stays a fraction.
+pub(super) fn is_map_label(num: &str, den: &str) -> bool {
+    holds_currency(num)
+        || holds_currency(den)
+        || (is_region_code(num) && is_plain_value(den))
+        || (is_plain_value(num) && is_region_code(den))
+}
+
 /// Detect a built-up fraction WITHOUT an explicit rule, as a stacked pair of
 /// short, similarly-sized glyph runs that are tightly stacked and horizontally
 /// centred. Used when the producer draws no fraction bar (many simple formulas).
@@ -241,6 +289,9 @@ pub(super) fn detect_stacked_fractions(stream: &[Vec<Span>]) -> Vec<FractionHit>
             continue;
         }
         if holds_word(&n_text) || holds_word(&d_text) {
+            continue;
+        }
+        if is_map_label(&n_text, &d_text) {
             continue;
         }
         let (nx0, _, nx1, _) = line_bbox(num);

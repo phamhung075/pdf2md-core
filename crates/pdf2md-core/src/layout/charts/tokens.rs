@@ -16,6 +16,13 @@ const TOKEN_BASELINE_EM: f64 = 0.3;
 /// Glyph box above / below the baseline, as a fraction of the size.
 const ASCENT_EM: f64 = 0.8;
 const DESCENT_EM: f64 = 0.2;
+/// How close, in em of the run's size, the next run must start to the previous
+/// run's tracked end (its `word_advance`) to continue it: closer than a word
+/// space, so the renderer itself would put no space there.
+const TRACKED_CONTINUE_EM: f64 = WORD_GAP_EM;
+/// Largest per-glyph tracking, in em, that is letter spacing rather than a
+/// word or label space drawn with `Tc` (axis ticks spaced by tracking).
+const LETTER_TRACKING_MAX_EM: f64 = WORD_GAP_EM;
 /// Longest text that can still be a tick label (`-$1,250.5T` is 10).
 const MAX_TICK_CHARS: usize = 10;
 
@@ -63,7 +70,8 @@ pub(crate) fn tokenize(lines: &[Vec<Span>]) -> Vec<Tok> {
             let size = s.size.max(0.1);
             let prev_word_end = std::mem::replace(&mut word_end, s.x + s.word_advance);
             if let Some(t) = cur.as_mut() {
-                let gap = s.x - t.x1;
+                let continues = si > 0 && continues_tracked_run(&line[si - 1], s);
+                let gap = if continues { s.x - prev_word_end } else { s.x - t.x1 };
                 let same_base = (s.y - t.y).abs() <= TOKEN_BASELINE_EM * size;
                 if gap <= TOKEN_GAP_EM * size && same_base {
                     // A space shows both past the drawn glyphs and past the
@@ -100,6 +108,23 @@ pub(crate) fn tokenize(lines: &[Vec<Span>]) -> Vec<Tok> {
         }
     }
     out
+}
+
+/// Whether `s` continues the word `prev` was drawing: the producer split a
+/// letter-spaced run mid-word (`(…attained by studen)(ts. While)`) and drew the
+/// rest exactly where the first part's `Tc` tracking ends. Over a long run that
+/// tracking alone (`0.005 Tc` x 127 glyphs at 6.5 pt is 4 pt) passes the token
+/// gap. Only a junction of two glyphs qualifies: a run ending or starting in a
+/// space (a `Tw` gap to a page number), or tracking wide enough to be a word
+/// space (ticks spaced by `Tc`), keeps its glyph-end gap.
+fn continues_tracked_run(prev: &Span, s: &Span) -> bool {
+    let size = s.size.max(0.1);
+    let glyphs = prev.text.chars().count().max(1) as f64;
+    let per_glyph = (prev.word_advance - prev.advance) / glyphs;
+    let joins_glyphs = !prev.text.ends_with(char::is_whitespace) && !s.text.starts_with(char::is_whitespace);
+    joins_glyphs
+        && per_glyph <= LETTER_TRACKING_MAX_EM * size
+        && (s.x - (prev.x + prev.word_advance)).abs() <= TRACKED_CONTINUE_EM * size
 }
 
 fn push_tok(out: &mut Vec<Tok>, mut t: Tok) {
