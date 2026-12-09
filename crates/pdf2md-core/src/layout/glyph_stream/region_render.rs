@@ -271,6 +271,14 @@ fn render_region(ctx: &RegionCtx, lines: &mut Vec<Vec<Span>>, prose_column: bool
     } else {
         hits
     };
+    // A header band framed by two full-width rules right above the body states
+    // the table's column labels; band lines the passes above left outside the
+    // table are folded back into its header rows.
+    let hits = if detect_tables {
+        crate::layout::tables::attach_rule_framed_header_bands(&lines, hits, underline_segs)
+    } else {
+        hits
+    };
     // Footnote markers glued onto cell labels render as in prose (`word$^{1}$`)
     // when inline math is on.
     let hits = if detect_tables && detect_math {

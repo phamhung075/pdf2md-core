@@ -131,9 +131,15 @@ pub(crate) fn merge_continuation_tables(page_md: &mut [(u32, String)]) {
 
 /// The last of `tables` on page `p` as the open table. Its caption is looked
 /// up only between the table before it and itself, so an earlier table's
-/// caption is never taken for an uncaptioned table's.
+/// caption is never taken for an uncaptioned table's. `None` when pipe rows
+/// follow it on the page (a separator-less table fragment): the table does
+/// not end the page's tabular content, and a continuation appended under it
+/// would land above those rows.
 fn last_open_table(p: usize, lines: &[String], tables: &[TableSpan]) -> Option<OpenTable> {
     let last = tables.last()?;
+    if lines[last.end + 1..].iter().any(|l| is_table_row(l)) {
+        return None;
+    }
     let from = tables.len().checked_sub(2).map_or(0, |k| tables[k].end + 1);
     let header = header_cells(&lines[last.start]);
     let extra_header = if header.iter().any(String::is_empty) {

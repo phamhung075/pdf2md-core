@@ -152,6 +152,8 @@ mod regression_tests_header_grid;
 #[cfg(test)]
 mod regression_tests_column_numbers;
 #[cfg(test)]
+mod regression_tests_header_band;
+#[cfg(test)]
 mod glyph_counts_tests;
 #[cfg(test)]
 mod robustness_repro_fixtures;

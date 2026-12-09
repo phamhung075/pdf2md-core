@@ -63,7 +63,7 @@ type Cell = (f64, f64, String);
 
 /// Baseline of a visual line: the `y` of its largest-size span (a raised
 /// footnote marker never sets it).
-fn baseline(line: &[Span]) -> Option<f64> {
+pub(super) fn baseline(line: &[Span]) -> Option<f64> {
     line.iter()
         .filter(|s| !s.text.trim().is_empty())
         .max_by(|a, b| a.size.partial_cmp(&b.size).unwrap_or(std::cmp::Ordering::Equal))
@@ -210,7 +210,7 @@ fn overlap(cell: &Cell, col: (f64, f64)) -> f64 {
 /// The column a cell belongs to: the one it overlaps most, else the nearest.
 /// `None` for a cell that overlaps two columns when `strict` (a body cell
 /// crossing a column is prose, not a table row).
-fn column_of(cell: &Cell, cols: &[(f64, f64)], strict: bool) -> Option<usize> {
+pub(super) fn column_of(cell: &Cell, cols: &[(f64, f64)], strict: bool) -> Option<usize> {
     let overlaps: Vec<f64> = cols.iter().map(|&c| overlap(cell, c)).collect();
     if strict && overlaps.iter().filter(|&&o| o > 0.0).count() > 1 {
         return None;
@@ -240,7 +240,7 @@ fn band_row(band: &Band, cols: &[(f64, f64)], strict: bool) -> Option<Vec<String
 }
 
 /// Columns a cell overlaps.
-fn spanned(cell: &Cell, cols: &[(f64, f64)]) -> Vec<usize> {
+pub(super) fn spanned(cell: &Cell, cols: &[(f64, f64)]) -> Vec<usize> {
     (0..cols.len()).filter(|&c| overlap(cell, cols[c]) > 0.0).collect()
 }
 

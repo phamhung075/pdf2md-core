@@ -345,3 +345,19 @@ fn a_matching_first_body_row_under_a_full_header_is_kept() {
     let md = run(&pages);
     assert_eq!(md.matches("| Total | 0 |").count(), 2, "{md}");
 }
+
+/// The page's last GFM table is followed by more pipe rows that never became
+/// a table of their own (no separator) and by loose body rows: the table does
+/// not end the page's tabular content, so the next page's table is not
+/// appended to it (its rows would land above the rows that follow it here).
+#[test]
+fn previous_page_table_followed_by_more_table_rows_is_not_merged() {
+    let pages = vec![
+        page(1, "## Page 1\n\n| A | B |\n| --- | --- |\n| a1 | b1 |\n\n| | |\n| a2 | b2 |\n\na3 b3\n"),
+        page(2, "## Page 2\n\n| A | B |\n| --- | --- |\n| a4 | b4 |\n"),
+    ];
+    let md = run(&pages);
+    assert_eq!(count_table_headers(&md, "| A | B |"), 2, "{md}");
+    let (i2, i4) = (md.find("| a2 | b2 |").expect("row 2"), md.find("| a4 | b4 |").expect("row 4"));
+    assert!(i2 < i4, "page order kept: {md}");
+}
