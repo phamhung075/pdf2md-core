@@ -274,6 +274,7 @@ pub(super) fn walk_glyphs(
                 // N is *subtracted* from the position (positive N moves left),
                 // and each string advances by its glyph width.
                 let mut offset = 0.0f64;
+                let kerned_back = takes_tracking_back(arr, tc, tfs);
                 for item in arr {
                     match item {
                         Object::String(bytes, _) => {
@@ -281,9 +282,9 @@ pub(super) fn walk_glyphs(
                                 budget.exhausted = true;
                             } else {
                                 let before = spans.len();
-                                if let Some(dir) = push_span(
+                                if let Some(dir) = push_tj_span(
                                     codec, width, bytes, offset, &tm, &ctm, tfs, tz / 100.0, tc,
-                                    tw, style, &mut spans,
+                                    tw, style, kerned_back, &mut spans,
                                 ) {
                                     let n =
                                         spans.last().map(|s| s.text.chars().count()).unwrap_or(0);

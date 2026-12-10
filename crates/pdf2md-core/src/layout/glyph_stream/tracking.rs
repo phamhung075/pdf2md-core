@@ -52,6 +52,59 @@ pub(super) fn word_spaced_pair_split(
     (lens.len() == WORD_SPACED_RUN_CODES).then(|| lens[0])
 }
 
+/// Per-glyph `Tc`, in ems of the glyph, at or above which a run's glyphs stand
+/// a column pitch apart on that alone. Display letter spacing stays near half
+/// an em (`10 Tc` at 20 pt), and a value or word a producer tracks inside one
+/// table cell keeps up to about two and a half ems of blank beside each glyph.
+/// The Bank of Japan Tankan sets `Tc` to its table's column pitch (4.4-4.7 em)
+/// and draws single-digit values of adjacent cells as one string
+/// (`(7981) Tj`); three ems sits between the two.
+const CELL_PITCH_TRACKING_EM: f64 = 3.0;
+/// Per-glyph `Tc`, in ems, at or above which a run is a column pitch when its
+/// `TJ` array also takes that tracking back (see [`takes_tracking_back`]). The
+/// BoJ Financial System Report draws chart axis labels at a 1.4-1.6 em pitch,
+/// `1.5887 Tc [(0123456789) 276.5 (1) 1591.8 (0) ...] TJ`: single-digit labels
+/// in one string, multi-digit ones with the tracking kerned out. Below an em
+/// the tracking is letter spacing, and a kern of its size ordinary kerning.
+const KERNED_CELL_PITCH_TRACKING_EM: f64 = 1.0;
+/// Share of the run's `Tc` a single `TJ` number must move back for the array
+/// to take its tracking back (the producers above cancel all of it).
+const KERN_BACK_TC_FRAC: f64 = 0.8;
+
+/// Whether a `TJ` array moves the pen back by (nearly) a whole `Tc` at some
+/// point: the producer cancels its tracking inside a value, so the tracking
+/// is the spacing between values, not letter spacing. `tfs` is the `Tf` size.
+pub(super) fn takes_tracking_back(arr: &[Object], tc: f64, tfs: f64) -> bool {
+    tc > 0.0
+        && arr.iter().any(|o| {
+            let n = match o {
+                Object::Integer(v) => *v as f64,
+                Object::Real(v) => *v as f64,
+                _ => return false,
+            };
+            n / 1000.0 * tfs >= KERN_BACK_TC_FRAC * tc
+        })
+}
+
+/// Byte lengths of the codes of a run whose `Tc` is a column pitch (see
+/// [`CELL_PITCH_TRACKING_EM`], or [`KERNED_CELL_PITCH_TRACKING_EM`] when the
+/// run's `TJ` array is `kerned_back`): each code is its own value and must
+/// become its own span. `None` for ordinary tracking, and for a lone code
+/// outside a kerned-back array (nothing shows its trailing `Tc` is a pitch).
+pub(super) fn cell_pitch_codes(
+    codec: &Codec,
+    bytes: &[u8],
+    (tc, hz, font_em): (f64, f64, f64),
+    kerned_back: bool,
+) -> Option<Vec<usize>> {
+    let pitch_em = if kerned_back { KERNED_CELL_PITCH_TRACKING_EM } else { CELL_PITCH_TRACKING_EM };
+    if font_em <= 0.0 || tc * hz < pitch_em * font_em {
+        return None;
+    }
+    let lens = codec.code_lengths(bytes);
+    (lens.len() > 1 || kerned_back).then_some(lens)
+}
+
 /// Per-glyph tracking of a horizontal span without spaces (`Tc` per glyph, in
 /// device points) and its glyph count; `None` for spans `Tw` also widens.
 fn glyph_tracking(s: &Span) -> Option<(f64, usize)> {

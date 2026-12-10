@@ -261,10 +261,49 @@ pub(crate) fn push_span(
     style: (bool, bool),
     spans: &mut Vec<Span>,
 ) -> Option<i8> {
+    push_tj_span(codec, width, bytes, em_offset, tm, ctm, tfs, hz, tc, tw, style, false, spans)
+}
+
+/// [`push_span`] for a string of a `TJ` array; `kerned_back` says the array
+/// takes its `Tc` back somewhere ([`takes_tracking_back`]), so a smaller `Tc`
+/// already marks a column pitch ([`cell_pitch_codes`]).
+pub(super) fn push_tj_span(
+    codec: &Codec,
+    width: &Widths,
+    bytes: &[u8],
+    em_offset: f64,
+    tm: &Mtx,
+    ctm: &Mtx,
+    tfs: f64,
+    hz: f64,
+    tc: f64,
+    tw: f64,
+    style: (bool, bool),
+    kerned_back: bool,
+    spans: &mut Vec<Span>,
+) -> Option<i8> {
     let hscale = tm.h_scale() * ctm.h_scale();
     let eff_a = ctm.a * tm.a + ctm.c * tm.b;
     let eff_b = ctm.b * tm.a + ctm.d * tm.b;
     let is_vertical = eff_b.abs() > 0.7 * hscale && eff_a.abs() < 0.3 * hscale;
+    // A run whose `Tc` is a column pitch: every glyph is its own value. Emit
+    // each at its own position, so the cell assignment sees glyphs drawn
+    // cells apart in their own cells, and with its ink as its word advance:
+    // the pitch after it is the blank between values, not letter spacing.
+    if let Some(lens) = cell_pitch_codes(codec, bytes, (tc, hz, tfs * width.em_scale()), kerned_back) {
+        let (mut offset, mut rest, mut dir) = (em_offset, bytes, None);
+        for len in lens {
+            let (code, tail) = rest.split_at(len);
+            let before = spans.len();
+            let d = push_span(codec, width, code, offset, tm, ctm, tfs, hz, tc, tw, style, spans);
+            spans[before..].iter_mut().for_each(|s| s.word_advance = s.advance);
+            offset += width.width(code).unwrap_or(NO_METRICS_ADVANCE)
+                + spacing_text_units(codec, code, tc, tw) / tfs * 1000.0;
+            dir = dir.or(d);
+            rest = tail;
+        }
+        return dir;
+    }
     // A two-glyph run whose `Tc` is word-sized: emit each glyph at its own
     // position, so the line pass can tell a word space from letter spacing.
     if let Some(cut) = word_spaced_pair_split(codec, bytes, tc, hz, tfs * width.em_scale())

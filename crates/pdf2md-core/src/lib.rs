@@ -172,6 +172,8 @@ mod regression_tests_text_gstate;
 #[cfg(test)]
 mod regression_tests_tracking;
 #[cfg(test)]
+mod regression_tests_cell_pitch_tracking;
+#[cfg(test)]
 mod regression_tests_side_by_side;
 #[cfg(test)]
 mod regression_tests_side_by_side_edges;
