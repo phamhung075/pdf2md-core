@@ -74,7 +74,6 @@ fn body_rows(lines: &[Vec<Span>], body: &[(usize, Vec<String>)], row_rules: &[f6
 /// `row_rules` are the heights of the box's drawn row separators (see
 /// [`row_rules_of`]); empty means one row per visual line.
 pub(super) fn build_frame_table(lines: &[Vec<Span>], frame: &Frame, row_rules: &[f64]) -> Option<TableHit> {
-    let ncols = frame.ncols();
     let boundaries = &frame.boundaries;
 
     // Every in-band line carrying an in-frame word.
@@ -162,6 +161,32 @@ pub(super) fn build_frame_table(lines: &[Vec<Span>], frame: &Frame, row_rules: &
     }
     rows.extend(body_rows(lines, body, row_rules));
 
+    let start = header
+        .iter()
+        .map(|(i, _)| *i)
+        .min()
+        .unwrap_or_else(|| body[0].0);
+    let end = body.last()?.0;
+    let consumed: Vec<usize> = data.iter().chain(header.iter()).map(|(i, _)| *i).collect();
+    t(|| format!("frame start={start} end={end} rows={} body_start={body_start} hdr={}", rows.len(), header.len()));
+    finish_frame_table(lines, frame, rows, start, end, &consumed)
+}
+
+/// Close a frame table built from `rows` over the lines `start..=end`, of
+/// which `consumed` became rows: drop leading columns that are empty in every
+/// row, refuse a re-cut that would swallow an in-frame word on a line that did
+/// not become a row, and give the table the frame's x-range and the lines'
+/// y-range.
+pub(super) fn finish_frame_table(
+    lines: &[Vec<Span>],
+    frame: &Frame,
+    mut rows: Vec<Vec<String>>,
+    start: usize,
+    end: usize,
+    consumed: &[usize],
+) -> Option<TableHit> {
+    let ncols = frame.ncols();
+    let boundaries = &frame.boundaries;
     // Drop leading columns that are empty in every row (no value and no header):
     // they carry nothing and shift nothing. An interior or trailing empty column
     // is kept — a value must stay under its drawn header even when the column is
@@ -178,20 +203,13 @@ pub(super) fn build_frame_table(lines: &[Vec<Span>], frame: &Frame, row_rules: &
     let ncols = ncols - drop;
     let boundaries: Vec<f64> = boundaries[drop..].to_vec();
 
-    let start = header
-        .iter()
-        .map(|(i, _)| *i)
-        .min()
-        .unwrap_or_else(|| body[0].0);
-    let end = body.last()?.0;
-
     // The renderer skips every line in `start..=end` and recovers only words
     // outside the table's x-band as side content. A word *inside* the band on a
     // consumed line that did not become a row would be silently dropped, so
     // refuse the re-cut when one exists (an out-of-band line interleaved with
     // the frame, e.g. a heading whose centre happens to sit under the frame).
     for (i, line) in lines.iter().enumerate().take(end + 1).skip(start) {
-        if data.iter().any(|(j, _)| *j == i) || header.iter().any(|(j, _)| *j == i) {
+        if consumed.contains(&i) {
             continue;
         }
         let in_frame = line_words(line).iter().any(|w| {
@@ -215,13 +233,6 @@ pub(super) fn build_frame_table(lines: &[Vec<Span>], frame: &Frame, row_rules: &
     if !y0.is_finite() {
         return None;
     }
-    t(|| {
-        format!(
-            "frame start={start} end={end} rows={} body_start={body_start} hdr={}",
-            rows.len(),
-            header.len()
-        )
-    });
     Some(TableHit {
         start,
         end,

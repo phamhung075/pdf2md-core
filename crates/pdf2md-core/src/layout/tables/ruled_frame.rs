@@ -30,6 +30,7 @@ mod gutter;
 mod header_frame;
 mod model;
 mod rows;
+mod ruled_grid;
 mod stack;
 mod strip;
 use model::{
@@ -38,6 +39,7 @@ use model::{
 use detect::find_frames;
 use header_frame::with_body_below;
 use rows::build_row;
+use ruled_grid::{build_ruled_grid_table, grid_row_rules, is_ruled_grid};
 use stack::split_stacked_hits;
 use strip::{classify_excluded_strip, StripKind};
 
@@ -342,6 +344,13 @@ pub fn apply_ruled_frame_model_with_rules(
         //  * None: only a substantial grid builds a table on its own, never a
         //    box or a prose strip.
         let (fx0, fx1) = (frame.boundaries[0], frame.boundaries[frame.ncols()]);
+        // A grid that closes every row with a drawn rule states its rows as
+        // exactly as its columns: it is read cell by cell (see `ruled_grid`).
+        // Only where the first pass missed drawn columns (a fed hit narrower
+        // than the frame); otherwise the line-per-row re-cut stands.
+        let widest = covered.iter().map(|h| hit_ncols(h)).max().unwrap_or(0);
+        let grid_rules = grid_row_rules(frame, horizontal_rules);
+        let ruled = !covered.is_empty() && ncols > widest && is_ruled_grid(lines, frame, &grid_rules);
         if covered.is_empty() {
             if !is_grid_frame(lines, frame) {
                 t(|| format!("skip: frame {}cols covered=0", frame.ncols()));
@@ -354,7 +363,6 @@ pub fn apply_ruled_frame_model_with_rules(
             // A frame that encloses the whole hit with one cell per column
             // excludes and merges nothing: fewer columns there means the
             // generic pass split a drawn column, and the rules win.
-            let widest = covered.iter().map(|h| hit_ncols(h)).max().unwrap_or(0);
             let encloses = |h: &TableHit| frame_encloses_single_cells(lines, frame, h);
             if ncols < widest
                 && classify_excluded_strip(lines, frame) != StripKind::Prose
@@ -374,6 +382,7 @@ pub fn apply_ruled_frame_model_with_rules(
             if ncols > widest
                 && !frame_is_cell_grid(frame, cell_rects)
                 && !side_by_side[fi]
+                && !ruled
             {
                 t(|| format!("skip: frame {ncols}cols wider than hit {widest} (not a cell grid)"));
                 continue;
@@ -406,9 +415,12 @@ pub fn apply_ruled_frame_model_with_rules(
         let row_rules = |side: &Frame| {
             if frame.gutters.is_empty() { Vec::new() } else { row_rules_of(side, horizontal_rules) }
         };
-        let Some(built) =
+        let built = if ruled {
+            build_ruled_grid_table(lines, frame, &grid_rules).map(|hit| vec![hit])
+        } else {
             frame.sides().iter().map(|side| build_frame_table(lines, side, &row_rules(side))).collect::<Option<Vec<_>>>()
-        else {
+        };
+        let Some(built) = built else {
             t(|| "skip: build_frame_table returned None".to_string());
             continue;
         };
@@ -456,3 +468,7 @@ mod header_frame_tests;
 #[cfg(test)]
 #[path = "ruled_frame/header_frame_dash_tests.rs"]
 mod header_frame_dash_tests;
+
+#[cfg(test)]
+#[path = "ruled_frame/ruled_grid_tests.rs"]
+mod ruled_grid_tests;
