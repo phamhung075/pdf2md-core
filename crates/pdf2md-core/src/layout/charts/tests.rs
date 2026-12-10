@@ -231,3 +231,124 @@ fn a_kerned_continuation_inside_a_word_space_is_one_token() {
     assert_eq!(toks.len(), 1, "{toks:?}");
     assert!(toks[0].text.ends_with("appartenant a l'UE"), "{}", toks[0].text);
 }
+
+/// `Tc` per code (device points) of a chart panel title: `.2222 Tc` under a
+/// 9 pt text matrix (Bank of Japan Financial System Report, Chart I-10).
+const PANEL_TITLE_TRACKING: f64 = 2.0;
+
+/// A run drawn with [`PANEL_TITLE_TRACKING`] after every code.
+fn panel_tracked(text: &str, x: f64) -> Span {
+    let mut s = span(text, x, 338.48, 9.0);
+    s.word_advance = s.advance + PANEL_TITLE_TRACKING * text.chars().count() as f64;
+    s
+}
+
+/// Where the last glyph of `s` ends when drawn: its tracked end less the one
+/// `Tc` the walker adds after that glyph.
+fn drawn_end(s: &Span) -> f64 {
+    s.x + s.word_advance - PANEL_TITLE_TRACKING
+}
+
+/// The panel-title runs `[(    M)221.9(a)225(j)…(s)(                    R)(e)…]TJ`:
+/// each `TJ` kern takes back the `Tc`, so every run starts where the previous
+/// run's last glyph is drawn, past leading spaces that carry tracking too.
+fn panel_title_line() -> Vec<Span> {
+    let mut line = vec![panel_tracked("    M", 117.12)];
+    for part in ["a", "j", "o", "r", " ", "b", "a", "n", "k", "s", "                    R"] {
+        let at = drawn_end(line.last().unwrap());
+        line.push(panel_tracked(part, at));
+    }
+    for part in ["e", "g", "i", "o", "n", "a", "l", " ", "b", "a", "n", "k", "s"] {
+        let at = drawn_end(line.last().unwrap());
+        line.push(panel_tracked(part, at));
+    }
+    line
+}
+
+#[test]
+fn a_run_kerned_back_to_the_drawn_end_of_a_tracked_run_continues_its_word() {
+    // `(    M)` is tracked after its four leading spaces as well, so `M` is
+    // drawn 8 pt right of `x + advance`; `(a)` starts exactly where `M` ends.
+    let toks = tokenize(&vec![panel_title_line()]);
+    let words: Vec<String> = toks.iter().map(|t| t.text.split_whitespace().collect::<Vec<_>>().join(" ")).collect();
+    assert!(words.iter().any(|w| w.starts_with("Major banks")), "{words:?}");
+    assert!(words.iter().any(|w| w.ends_with("Regional banks")), "{words:?}");
+    assert!(!words.iter().any(|w| w == "M" || w.contains("R egional")), "{words:?}");
+}
+
+#[test]
+fn a_kerned_back_continuation_adds_no_space() {
+    // The two runs meet glyph to glyph: no word space between `M` and `a`.
+    let lead = panel_tracked("    M", 117.12);
+    let at = drawn_end(&lead);
+    let toks = tokenize(&vec![vec![lead, panel_tracked("ajor", at)]]);
+    assert_eq!(toks.len(), 1, "{toks:?}");
+    assert_eq!(toks[0].text, "Major", "{toks:?}");
+}
+
+#[test]
+fn a_run_at_the_tracked_end_of_wide_tracked_ticks_stays_separate() {
+    // Guard: `(10)` drawn with a word-sized `Tc` and `(20)` placed at its full
+    // tracked end (the tracking is the label space): two ticks, not one word.
+    let mut ten = span("10", 100.0, 40.0, 8.0);
+    ten.word_advance = ten.advance + 2.0 * 30.0;
+    let twenty = span("20", ten.x + ten.word_advance, 40.0, 8.0);
+    let toks = tokenize(&vec![vec![ten, twenty]]);
+    assert_eq!(toks.len(), 2, "{toks:?}");
+}
+
+#[test]
+fn a_run_a_word_space_past_a_tracked_runs_drawn_end_stays_spaced() {
+    // Guard: a start a word space past the drawn end is not a kerned-back
+    // continuation, whatever the tracking.
+    let lead = panel_tracked("    M", 117.12);
+    let at = drawn_end(&lead) + 0.3 * 9.0;
+    let toks = tokenize(&vec![vec![lead, panel_tracked("ajor", at)]]);
+    assert!(toks.iter().all(|t| t.text != "Major"), "{toks:?}");
+}
+
+#[test]
+fn a_word_resumed_after_word_spaced_padding_keeps_its_first_letter() {
+    // `-.0015 Tc .2237 Tw [(…its           T)-10.7(i).7(me )…]TJ` at 9 pt: the
+    // eleven padding spaces carry 2 pt of `Tw` each, `Tc` is almost nil, and
+    // `(i)` starts where `T` is drawn. Spreading the run's spacing over its
+    // glyphs misplaces that end; the next run's own tracking (`Tc` alone)
+    // locates it.
+    let tc = -0.0135;
+    let tw = 2.013;
+    let mut head = span("its           T", 158.45, 389.42, 9.0);
+    head.word_advance = head.advance + 15.0 * tc + 11.0 * tw;
+    let mut i = span("i", head.x + head.word_advance - tc + 0.1, 389.42, 9.0);
+    i.word_advance = i.advance + tc;
+    let mut me = span("me ", i.x + i.word_advance + 0.006, 389.42, 9.0);
+    me.word_advance = me.advance + 3.0 * tc + tw;
+    let toks = tokenize(&vec![vec![head, i, me]]);
+    let words: Vec<String> = toks.iter().map(|t| t.text.split_whitespace().collect::<Vec<_>>().join(" ")).collect();
+    assert!(words.iter().any(|w| w.ends_with("Time")), "{words:?}");
+    assert!(!words.iter().any(|w| w.ends_with('T')), "{words:?}");
+}
+
+#[test]
+fn an_untracked_run_at_a_wide_tracked_runs_tracked_end_is_not_a_continuation() {
+    // Guard: `(Q1)` tracked by 3 pt a glyph, then an untracked `(Q2)` at its
+    // full tracked end. Neither run's own spacing puts `Q2` at `1`'s drawn end.
+    let mut q1 = span("Q1", 100.0, 40.0, 8.0);
+    q1.word_advance = q1.advance + 2.0 * 3.0;
+    let q2 = span("Q2", q1.x + q1.word_advance, 40.0, 8.0);
+    let toks = tokenize(&vec![vec![q1, q2]]);
+    assert!(toks.iter().all(|t| !t.text.contains("Q1Q2")), "{toks:?}");
+}
+
+#[test]
+fn an_untracked_run_at_the_tracked_end_of_spaced_wide_tracked_ticks_is_not_a_continuation() {
+    // Guard: `(Q1 Q2)` tracked by 3 pt a glyph (the label space is `Tc`), then
+    // `Tc` reset and an untracked `(Q3)` at the full tracked end. `Q3`'s own
+    // zero `Tc` would leave `Q1 Q2`'s 15 pt of spacing to its one space, a
+    // word space nearly two em wide: not the text state `Q1 Q2` was drawn in,
+    // and `2` ends 3 pt before `Q3`.
+    let mut q = span("Q1 Q2", 100.0, 40.0, 8.0);
+    q.word_advance = q.advance + 5.0 * 3.0;
+    let q3 = span("Q3", q.x + q.word_advance, 40.0, 8.0);
+    let toks = tokenize(&vec![vec![q, q3]]);
+    assert!(toks.iter().all(|t| !t.text.contains("Q2Q3")), "{toks:?}");
+}

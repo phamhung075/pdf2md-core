@@ -23,6 +23,15 @@ const TRACKED_CONTINUE_EM: f64 = WORD_GAP_EM;
 /// Largest per-glyph tracking, in em, that is letter spacing rather than a
 /// word or label space drawn with `Tc` (axis ticks spaced by tracking).
 const LETTER_TRACKING_MAX_EM: f64 = WORD_GAP_EM;
+/// How close, in em of the run's size, the next run must start to the point
+/// where the previous run's last glyph is drawn (its tracked end less that
+/// glyph's own `Tc`) to continue it glyph to glyph: a `TJ` kern that takes the
+/// tracking back exactly, within kerning jitter.
+const DRAWN_END_TOL_EM: f64 = 0.05;
+/// Widest `Tw` per space, in em of the run's size, that a run with spaces can
+/// carry when its `Tc` is read from the run drawn after it. Wider, and the
+/// next run was drawn in another text state: a `Tc` reset between two `TJ`s.
+const BORROWED_TC_MAX_TW_EM: f64 = TOKEN_GAP_EM;
 /// Longest text that can still be a tick label (`-$1,250.5T` is 10).
 const MAX_TICK_CHARS: usize = 10;
 
@@ -70,8 +79,8 @@ pub(crate) fn tokenize(lines: &[Vec<Span>]) -> Vec<Tok> {
             let size = s.size.max(0.1);
             let prev_word_end = std::mem::replace(&mut word_end, s.x + s.word_advance);
             if let Some(t) = cur.as_mut() {
-                let continues = si > 0 && continues_tracked_run(&line[si - 1], s);
-                let gap = if continues { s.x - prev_word_end } else { s.x - t.x1 };
+                let join_at = if si > 0 { continuation_point(&line[si - 1], s) } else { None };
+                let gap = join_at.map_or(s.x - t.x1, |at| s.x - at);
                 let same_base = (s.y - t.y).abs() <= TOKEN_BASELINE_EM * size;
                 if gap <= TOKEN_GAP_EM * size && same_base {
                     // A space shows both past the drawn glyphs and past the
@@ -110,21 +119,65 @@ pub(crate) fn tokenize(lines: &[Vec<Span>]) -> Vec<Tok> {
     out
 }
 
-/// Whether `s` continues the word `prev` was drawing: the producer split a
-/// letter-spaced run mid-word (`(…attained by studen)(ts. While)`) and drew the
-/// rest exactly where the first part's `Tc` tracking ends. Over a long run that
-/// tracking alone (`0.005 Tc` x 127 glyphs at 6.5 pt is 4 pt) passes the token
-/// gap. Only a junction of two glyphs qualifies: a run ending or starting in a
-/// space (a `Tw` gap to a page number), or tracking wide enough to be a word
-/// space (ticks spaced by `Tc`), keeps its glyph-end gap.
-fn continues_tracked_run(prev: &Span, s: &Span) -> bool {
+/// Where `s` continues the word `prev` was drawing, if it does: the point the
+/// gap to `s` is measured from.
+///
+/// The producer split a letter-spaced run mid-word (`(…attained by studen)(ts.
+/// While)`) and drew the rest exactly where the first part's `Tc` tracking
+/// ends. Over a long run that tracking alone (`0.005 Tc` x 127 glyphs at 6.5 pt
+/// is 4 pt) passes the token gap. Only a junction of two glyphs qualifies: a
+/// run ending or starting in a space (a `Tw` gap to a page number), or tracking
+/// wide enough to be a word space (ticks spaced by `Tc`), keeps its glyph-end
+/// gap. That point is the tracked end.
+///
+/// Wide tracking is letter spacing too when a `TJ` kern takes it back: the
+/// Bank of Japan's chart panel titles are `.2222 Tc [(    M)221.9(a)225(j)…]TJ`,
+/// each run starting where the previous run's last glyph is drawn. Interior
+/// `Tc` (after the leading spaces as well) puts that glyph past `x + advance`,
+/// so the glyph-end gap read `M ajor banks`. A run starting at that drawn end
+/// continues the word from there.
+fn continuation_point(prev: &Span, s: &Span) -> Option<f64> {
     let size = s.size.max(0.1);
     let glyphs = prev.text.chars().count().max(1) as f64;
     let per_glyph = (prev.word_advance - prev.advance) / glyphs;
     let joins_glyphs = !prev.text.ends_with(char::is_whitespace) && !s.text.starts_with(char::is_whitespace);
-    joins_glyphs
-        && per_glyph <= LETTER_TRACKING_MAX_EM * size
-        && (s.x - (prev.x + prev.word_advance)).abs() <= TRACKED_CONTINUE_EM * size
+    if !joins_glyphs {
+        return None;
+    }
+    let tracked_end = prev.x + prev.word_advance;
+    if per_glyph <= LETTER_TRACKING_MAX_EM * size && (s.x - tracked_end).abs() <= TRACKED_CONTINUE_EM * size {
+        return Some(tracked_end);
+    }
+    let tc = char_spacing(prev, s)?;
+    let drawn_end = tracked_end - tc;
+    ((s.x - drawn_end).abs() <= DRAWN_END_TOL_EM * size).then_some(drawn_end)
+}
+
+/// Per-glyph tracking of a run without spaces: its `Tc` alone.
+fn spaceless_tracking(s: &Span) -> Option<f64> {
+    let n = s.text.chars().count();
+    (n > 0 && !s.text.contains(char::is_whitespace)).then(|| (s.word_advance - s.advance) / n as f64)
+}
+
+/// The `Tc` that `prev` adds after its last glyph, from the producer's own
+/// numbers: `prev`'s spacing per glyph when it has no spaces, else the
+/// spacing per glyph of the spaceless run `s` drawn next in the same text
+/// state. A run with spaces mixes their `Tw` into its average (eleven
+/// `Tw`-padded spaces before `T` in `(its           T)`), so that average
+/// misplaces its last glyph.
+///
+/// The borrowed `Tc` must explain `prev`'s spacing with a plausible `Tw`
+/// per space: a `Tc` reset between the runs leaves all of `prev`'s
+/// tracking to its spaces.
+fn char_spacing(prev: &Span, s: &Span) -> Option<f64> {
+    if let Some(tc) = spaceless_tracking(prev) {
+        return Some(tc);
+    }
+    let tc = spaceless_tracking(s)?;
+    let spaces = prev.text.chars().filter(|c| c.is_whitespace()).count() as f64;
+    let glyphs = prev.text.chars().count() as f64;
+    let tw = (prev.word_advance - prev.advance - glyphs * tc) / spaces;
+    (tw <= BORROWED_TC_MAX_TW_EM * prev.size.max(0.1)).then_some(tc)
 }
 
 fn push_tok(out: &mut Vec<Tok>, mut t: Tok) {
