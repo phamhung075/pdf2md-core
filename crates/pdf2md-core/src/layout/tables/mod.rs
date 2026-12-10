@@ -32,6 +32,7 @@ pub use bordered::{extract_bordered_tables, extract_tables, recover_borderless_t
 pub use borderless::extract_borderless_tables;
 pub use column_numbers::apply_column_number_model;
 pub use footnote_marks::mark_cell_footnotes;
+pub use value_marks::mark_value_footnotes;
 pub use header_attach::attach_header_rows;
 pub use header_band::attach_rule_framed_header_bands;
 pub use header_grid::apply_header_grid_model;
@@ -46,6 +47,7 @@ mod groups;
 mod note_rows;
 mod overlap_merge;
 mod value_cells;
+pub(crate) mod value_marks;
 #[cfg(test)]
 mod overlap_merge_tests;
 #[cfg(test)]

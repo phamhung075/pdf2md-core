@@ -26,6 +26,23 @@ fn is_compact_row_anchor(cell: &str) -> bool {
         && t.chars().any(|ch| ch.is_ascii_digit())
 }
 
+/// Most letters a value's status flag holds ("(p)" provisional, "(r)"
+/// revised, "(e)" estimated).
+const MAX_FLAG_LETTERS: usize = 2;
+
+/// Is `cell` a value carrying a status flag ("(p) 18,1", "(r) 72,0")? It
+/// opens with a parenthesis but is a row's own value, not a parenthetical
+/// line continuing the row above.
+fn is_flagged_value(cell: &str) -> bool {
+    let Some(rest) = cell.trim().strip_prefix('(') else { return false };
+    let Some((flag, value)) = rest.split_once(')') else { return false };
+    let flag_ok = (1..=MAX_FLAG_LETTERS).contains(&flag.chars().count()) && flag.chars().all(|c| c.is_ascii_lowercase());
+    let value = value.trim();
+    flag_ok
+        && value.chars().any(|c| c.is_ascii_digit())
+        && value.chars().all(|c| c.is_ascii_digit() || matches!(c, ',' | '.' | ' ' | '\u{a0}' | '-' | '\u{2212}' | '\u{2013}'))
+}
+
 /// A cell of a genuine *text* column: it carries at least one word of three or
 /// more letters. Used to tell a wrapped description line (which continues the
 /// row above) from a sparse date/code row in a numeric first column (which is
@@ -260,7 +277,7 @@ pub fn consolidate_table_rows(
                     let first_col_curr = curr.iter().position(|c| !c.trim().is_empty());
                     let first_col_row = row_cells.iter().position(|c| !c.trim().is_empty());
 
-                    let is_parenthetical = row_cells.iter().any(|c| c.trim().starts_with('('));
+                    let is_parenthetical = row_cells.iter().any(|c| c.trim().starts_with('(') && !is_flagged_value(c));
                     let curr_has_col0 = !curr[0].trim().is_empty();
                     let row_has_col0 = !row_cells[0].trim().is_empty();
 
@@ -349,3 +366,7 @@ pub fn consolidate_table_rows(
 
     consolidated
 }
+
+#[cfg(test)]
+#[path = "rows_tests.rs"]
+mod tests;

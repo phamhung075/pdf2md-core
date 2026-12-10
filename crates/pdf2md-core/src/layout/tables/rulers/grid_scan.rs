@@ -319,7 +319,7 @@ pub(super) fn scan_aligned_grids_opts(
                 &rulers,
             );
             let spine_active = spine_rulers.is_some();
-            let rulers = spine_rulers.unwrap_or(rulers);
+            let rulers = with_stub_edge(&info, &band[win_lo..=hi], spine_rulers.unwrap_or(rulers), min_gutter, tol);
             let win_rows: Vec<usize> = band[win_lo..=hi].to_vec();
             t(&format!(
                 "  WINDOW lo={} (line {}, '{}') hi={} (line {}, '{}') rulers={:?}",

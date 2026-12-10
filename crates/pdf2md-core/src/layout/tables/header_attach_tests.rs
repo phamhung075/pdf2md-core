@@ -255,3 +255,37 @@ fn larger_regular_header_line_is_attached() {
     assert_eq!(out[0].start, 0);
     assert_eq!(out[0].rows[0], ["Export", "Direct", "Signal", "Balance"]);
 }
+
+/// Year labels over the value columns head a statistical table even in the
+/// body's own face, and may sit a little further than one pitch above it
+/// (a rule under the header). The stub head may start left of the stub.
+#[test]
+fn regular_weight_year_row_is_attached() {
+    let (size, pitch) = (10.0, 17.0);
+    let years = [("Region", 60.0), ("2021", -280.0), ("2022", -362.0), ("2023", -444.0)];
+    let mut lines = vec![line(&years, 700.0 + 1.8 * pitch, size)];
+    lines.extend(data_table(&body(3), 76.0, &[280.0, 362.0, 444.0], 700.0, pitch, size));
+    let out = attach_header_rows(&lines, vec![hit_over(&lines, 1, 3)]);
+    assert_eq!(out[0].start, 0, "the year row was not attached");
+    assert_eq!(out[0].rows[0], ["Region", "2021", "2022", "2023"]);
+}
+
+/// A regular-weight line is a year header only when it labels the value
+/// columns with years alone, two at least, and sits close above the table.
+#[test]
+fn lone_year_mixed_or_distant_year_row_is_not_a_header() {
+    let (size, pitch) = (10.0, 17.0);
+    let cases = [
+        (vec![("Export", 76.0), ("2023", -280.0)], 1.0, "a lone year"),
+        (vec![("Export", 76.0), ("2022", -280.0), ("2023", -362.0), ("Total", -444.0)], 1.0, "years mixed with a label"),
+        (vec![("Export", 76.0), ("2022", -280.0), ("2023", -362.0)], 2.5, "a year row far above"),
+    ];
+    for (row, gap, why) in cases {
+        let mut lines = vec![line(&row, 700.0 + gap * pitch, size)];
+        lines.extend(data_table(&body(3), 76.0, &[280.0, 362.0, 444.0], 700.0, pitch, size));
+        let hit = hit_over(&lines, 1, 3);
+        let out = attach_header_rows(&lines, vec![hit.clone()]);
+        assert_eq!(out[0].start, hit.start, "{why} was attached as a header");
+        assert_eq!(out[0].rows, hit.rows, "{why}");
+    }
+}

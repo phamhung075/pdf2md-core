@@ -9,6 +9,8 @@ use crate::layout::tables::rulers::{RowInfo, WordTok};
 use crate::models::CELL_LINE_BREAK_PENDING;
 
 mod rows;
+mod value_bounds;
+use value_bounds::window_bounds;
 pub use rows::consolidate_table_rows;
 
 /// Join one matrix cell's same-line `words` into its text.
@@ -64,8 +66,13 @@ fn join_cell_words(words: &[&WordTok], min_gutter: f64) -> String {
 /// collapsing a dense grid's tight columns there would disarm the `flowing`
 /// prose veto and annex whole pages of prose into a spurious table.
 pub(crate) fn assign_columns(info: &[RowInfo], ri: usize, rulers: &[f64]) -> Vec<usize> {
-    let ncol = rulers.len();
     let bounds: Vec<f64> = rulers.windows(2).map(|p| (p[0] + p[1]) / 2.0).collect();
+    assign_columns_within(info, ri, &bounds)
+}
+
+/// [`assign_columns`] with the column `bounds` given (one fewer than columns).
+fn assign_columns_within(info: &[RowInfo], ri: usize, bounds: &[f64]) -> Vec<usize> {
+    let ncol = bounds.len() + 1;
     let words = &info[ri].words;
     let size = info[ri].size.max(0.1);
     let mut out = Vec::with_capacity(words.len());
@@ -142,7 +149,7 @@ pub fn bucket_rows_content_aware(
     min_gutter: f64,
 ) -> Vec<Vec<String>> {
     let ncol = rulers.len();
-    let bounds: Vec<f64> = rulers.windows(2).map(|p| (p[0] + p[1]) / 2.0).collect();
+    let bounds = window_bounds(info, win_rows, rulers, tol);
     let assign = |w: &WordTok| bounds.iter().position(|&b| w.x0 < b).unwrap_or(ncol - 1);
     let has_digit = |t: &str| t.chars().any(|c| c.is_ascii_digit());
 
@@ -164,7 +171,7 @@ pub fn bucket_rows_content_aware(
             let words = &info[ri].words;
             // Same word-space-aware assignment `bucket`/`bucket_words` use, so
             // the emitted cells agree with the cells the validation passes saw.
-            let assigned: Vec<usize> = assign_columns(info, ri, rulers);
+            let assigned: Vec<usize> = assign_columns_within(info, ri, &bounds);
             let is_leading_unit = |wi: usize| {
                 let col = assigned[wi];
                 if has_digit(&words[wi].text) || assigned[..wi].contains(&col) {

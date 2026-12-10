@@ -239,8 +239,10 @@ fn render_region(ctx: &RegionCtx, lines: &mut Vec<Vec<Span>>, prose_column: bool
     };
     // A header row whose labels share no ruler with right-aligned value columns
     // (or sit centred over a column group) was left above the table; attach it
-    // back as the table's header rows.
+    // back as the table's header rows. Footnote letters on values are marked
+    // first (`1 990^b`), so a marked value still reads as a value.
     let hits = if detect_tables {
+        let hits = crate::layout::tables::mark_value_footnotes(&lines, hits);
         crate::layout::tables::attach_header_rows(&lines, hits)
     } else {
         hits

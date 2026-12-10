@@ -4,6 +4,7 @@
 
 //! Core domain models, bounding box primitives, and conversion options/results.
 
+use crate::layout::tables::value_marks::VALUE_MARK_JOIN;
 use serde::{Deserialize, Serialize};
 
 /// 2D Bounding Box in PDF coordinate space (points).
@@ -75,6 +76,9 @@ pub struct CanvasTable {
     pub alignments: Option<Vec<ColumnAlignment>>,
 }
 
+/// Marks a statistical table sets in a value cell that has no data.
+const NO_DATA_MARKS: [&str; 3] = ["..", "...", "\u{2026}"];
+
 impl CanvasTable {
     pub fn new(rows: Vec<Vec<String>>, bbox: BoundingBox) -> Self {
         Self {
@@ -128,6 +132,11 @@ impl CanvasTable {
         let t = cell
             .trim()
             .trim_matches(|c: char| matches!(c, '€' | '$' | '£' | ' ' | '\u{00a0}'));
+        // A footnote letter marked on the value (`1 990^b`).
+        let t = match t.rsplit_once(VALUE_MARK_JOIN) {
+            Some((value, mark)) if mark.len() == 1 && mark.chars().all(|c| c.is_ascii_lowercase()) => value,
+            _ => t,
+        };
         if t.is_empty() {
             return false;
         }
@@ -161,11 +170,17 @@ impl CanvasTable {
             let v = rows[0].get(c).map(|s| s.as_str()).unwrap_or("").trim();
             !v.is_empty() && !Self::is_value_cell(v)
         });
+        // A no-data mark stands in for a value only in a column that holds
+        // values below row 0 as well.
         let has_value_column = (0..num_cols).any(|c| {
-            Self::is_value_cell(rows[0].get(c).map(|s| s.as_str()).unwrap_or(""))
+            let cell = |r: &Vec<String>| r.get(c).map(|s| s.trim().to_string()).unwrap_or_default();
+            let values_below = rows[1..].iter().any(|r| Self::is_value_cell(&cell(r)));
+            Self::is_value_cell(&cell(&rows[0]))
                 && rows.iter().all(|r| {
-                    let v = r.get(c).map(|s| s.as_str()).unwrap_or("").trim();
-                    v.is_empty() || Self::is_value_cell(v)
+                    let v = cell(r);
+                    v.is_empty()
+                        || Self::is_value_cell(&v)
+                        || (values_below && NO_DATA_MARKS.contains(&v.as_str()))
                 })
         });
         !(has_label && has_value_column)

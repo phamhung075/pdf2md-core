@@ -5,6 +5,7 @@
 //! Stage 3 & Stage 3b ruler scanning, grid alignment, and column corridor analysis.
 
 use super::*;
+use crate::layout::tables::value_marks::is_value_mark_span;
 
 /// A detected table: line range [start, end] (inclusive) plus cell rows.
 #[derive(Debug, Clone)]
@@ -58,10 +59,19 @@ pub fn line_words(line: &[Span]) -> Vec<WordTok> {
         }
     };
 
+    let mut prev_span: Option<&Span> = None;
     for sp in line {
         if sp.text.is_empty() {
             continue;
         }
+        // A footnote letter raised on a value stays in the value's word, but
+        // the word keeps ending on the value's digits: the letter hangs past
+        // the column's right edge (see `value_marks`).
+        if prev_span.is_some_and(|p| is_value_mark_span(p, sp)) {
+            text.push_str(sp.text.as_str());
+            continue;
+        }
+        prev_span = Some(sp);
         let size = sp.size.max(0.1);
         let space_adv = 0.25 * size;
         let is_space = sp.text.chars().all(|c| c == ' ');

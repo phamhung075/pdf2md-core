@@ -4,9 +4,11 @@
 
 //! Table validation heuristics: TOC dot leader rejection, bullet markers, stopword flow, and data tokens.
 
+mod leaders;
 mod prose_sweep;
 
 pub(crate) use prose_sweep::is_prose_sweep;
+use leaders::is_leader;
 
 /// A cell or token that marks a table's data even though it carries no digit:
 /// a voting tick, a round marker, or a short status word. Checklist / voting
@@ -172,19 +174,6 @@ pub fn has_data_tokens(cells: &[String]) -> bool {
 ///   * grids where no column is short (<= ~1.6 words/cell on average) and
 ///     where the overall cell verbosity looks like prose (>= 6 words/cell).
 pub fn is_tabular_rows(rows: &[Vec<String>]) -> bool {
-    let is_leader = |c: &str| -> bool {
-        let t = c.trim();
-        if t.is_empty() {
-            return false;
-        }
-        let n = t.chars().count();
-        let filler = t
-            .chars()
-            .filter(|ch| matches!(ch, '.' | '·' | '•' | '_' | ' '))
-            .count();
-        (t.starts_with('.') || t.starts_with('·') || t.starts_with('•')) && filler * 2 >= n
-    };
-
     let data: Vec<&Vec<String>> = rows
         .iter()
         .filter(|r| r.iter().any(|c| !c.trim().is_empty()))

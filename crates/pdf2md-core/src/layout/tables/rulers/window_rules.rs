@@ -102,3 +102,31 @@ pub(super) fn header_climb_floor(info: &[RowInfo], band: &[usize], lo: usize, ab
     let shares_stub = info[band[lo]].starts.first().is_some_and(|&x| above.lefts.iter().any(|&l| near(l, x)));
     if lo > above.end && shares_stub { above.end } else { 0 }
 }
+
+/// Indents a hierarchical stub sets its labels at, each shared by at least
+/// [`MIN_ROWS_PER_INDENT`] rows.
+const MIN_STUB_LEVELS: usize = 2;
+const MIN_ROWS_PER_INDENT: usize = 2;
+
+/// The window's rulers with the stub column's left edge in front when no
+/// ruler marks it. A stub whose labels are indented by hierarchy level
+/// (region, subregion, economy) starts on no shared edge: every candidate
+/// edge is crossed by a less indented label and vetoed, so the first ruler is
+/// the first value column's, and the labels are bucketed with that column's
+/// values. When the rows start at two shared indents or more, the leftmost
+/// row start, a column gutter clear of the first ruler, is the stub's edge.
+/// Labels that merely end together (right-aligned chart labels) start at as
+/// many places as there are rows, and share no indent.
+pub(super) fn with_stub_edge(info: &[RowInfo], rows: &[usize], mut rulers: Vec<f64>, min_gutter: f64, tol: f64) -> Vec<f64> {
+    let Some(&first) = rulers.first() else { return rulers };
+    let starts: Vec<f64> = rows.iter().filter_map(|&ri| info[ri].starts.first().copied()).filter(|&x| x < first - min_gutter).collect();
+    let shared = |x: f64| starts.iter().filter(|&&s| (s - x).abs() <= tol).count() >= MIN_ROWS_PER_INDENT;
+    let mut indents: Vec<f64> = starts.iter().copied().filter(|&x| shared(x)).collect();
+    indents.sort_by(f64::total_cmp);
+    indents.dedup_by(|a, b| (*a - *b).abs() <= tol);
+    let left = starts.iter().copied().fold(f64::INFINITY, f64::min);
+    if indents.len() >= MIN_STUB_LEVELS {
+        rulers.insert(0, left);
+    }
+    rulers
+}

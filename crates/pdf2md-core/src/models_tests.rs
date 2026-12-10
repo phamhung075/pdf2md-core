@@ -63,6 +63,34 @@ fn all_numeric_first_row_keeps_header_contract() {
     assert!(md.starts_with("| 1200.00 | 45.50 | 7.20 |\n"), "{md}");
 }
 
+/// A statistical annex grid: a label stub and value columns where every
+/// column has a ".." no-data cell and a footnote-marked value. Row 0 is a
+/// data row (a header is attached above it later), not the header.
+#[test]
+fn annex_rows_with_no_data_marks_keep_first_row_as_data() {
+    let t = table(vec![
+        vec!["Jamaika", "3 317", "18 763^c", "709"],
+        vec!["Saint Kitto", "..", "1 709^b", ".."],
+        vec!["Arubo", "1 161", "..", "675"],
+    ]);
+    assert!(!CanvasTable::first_row_is_header(&t.rows), "{:?}", t.rows);
+    assert!(t.to_markdown().contains("| Jamaika | 3 317 | 18 763^c | 709 |"), "{}", t.to_markdown());
+}
+
+/// INSEE TEF 2020 p24: a header row whose only figure is a footnote call
+/// ("2") over a column that holds nothing but a no-data mark ("…") further
+/// down. No-data marks alone do not make a value column: the row stays the
+/// header.
+#[test]
+fn no_data_marks_alone_do_not_make_a_value_column() {
+    let t = table(vec![
+        vec!["", "Population Naissances", "Décès", "2"],
+        vec!["1985", "56 444,7 796,1", "560,4", ""],
+        vec!["2020", "67 063,7", "\u{2026}", "\u{2026}"],
+    ]);
+    assert!(CanvasTable::first_row_is_header(&t.rows), "{:?}", t.rows);
+}
+
 /// `budget_exhausted` is an additive JSON field: omitted when false so an
 /// ordinary conversion's JSON is unchanged, present when true.
 #[test]

@@ -24,6 +24,7 @@ use super::header_rows::{fold_header_lines, line_font_size, line_weight, natural
 use super::rulers::{line_words, min_gutter_for, row_cells, TableHit};
 use crate::layout::glyph_stream::Span;
 use crate::models::CanvasTable;
+use crate::models::year_header::is_year;
 
 /// A table needs at least this many columns for a header to be attached.
 const MIN_ATTACH_COLS: usize = 2;
@@ -42,6 +43,20 @@ const MAX_LABEL_WORDS: usize = 4;
 const MIN_LABEL_WORD_LETTERS: usize = 2;
 /// Horizontal slack (in em) a header label may overhang the table's x-range.
 const X_SLACK_EM: f64 = 1.0;
+/// A row of year labels over the value columns is a header at least this
+/// many years strong, whatever its style.
+const MIN_HEADER_YEARS: usize = 2;
+/// A year header row sits at most this many row pitches above the line below
+/// it (a rule under the header row sets it apart a little further).
+const YEAR_HEADER_GAP_PITCH_MULT: f64 = 2.0;
+
+/// Does `row` label the value columns with years: every cell after the stub
+/// a year or empty, at least [`MIN_HEADER_YEARS`] of them? A first data row
+/// does not read so: its values are measurements, not years.
+fn is_year_header(row: &[String]) -> bool {
+    let rest = row.iter().skip(1);
+    rest.clone().filter(|c| is_year(c)).count() >= MIN_HEADER_YEARS && rest.clone().all(|c| c.is_empty() || is_year(c))
+}
 
 /// Is `line` styled as a header over a table whose first line is `first`:
 /// bold above regular-weight rows, or set at least [`HEADER_SIZE_RATIO`]
@@ -124,10 +139,14 @@ fn header_row(line: &[Span], hit: &TableHit, cuts: &[f64], min_gutter: f64) -> O
     let slack = X_SLACK_EM * line_font_size(line);
     let mut row = vec![String::new(); ncols];
     for (x0, x1, text) in &cells {
-        if !is_label(text) || *x0 < hit.bbox.x0 - slack || *x1 > hit.bbox.x1 + slack {
+        let col = cuts.iter().take_while(|&&cut| *x0 >= cut).count();
+        // The stub's own label may start left of the table's rows: it sits at
+        // the outermost indent of a stub whose rows on this page are all
+        // indented deeper.
+        let left_ok = *x0 >= hit.bbox.x0 - slack || col == 0;
+        if !(is_label(text) || is_year(text)) || !left_ok || *x1 > hit.bbox.x1 + slack {
             return None;
         }
-        let col = cuts.iter().take_while(|&&cut| *x0 >= cut).count();
         if !row[col].is_empty() {
             return None;
         }
@@ -162,13 +181,15 @@ fn header_lines_above(lines: &[Vec<Span>], hit: &TableHit, claimed: &[bool]) -> 
         let j = below - 1;
         let (Some(top), Some(next)) = (lines[j].first(), lines[below].first()) else { break };
         let gap = top.y - next.y;
-        if claimed[j] || !(gap > 0.0 && gap <= HEADER_GAP_PITCH_MULT * pitch) {
-            break;
-        }
-        if !styled_as_header(&lines[j], &lines[hit.start]) {
-            break;
-        }
         let Some(row) = header_row(&lines[j], hit, &cuts, min_gutter) else { break };
+        let years = is_year_header(&row);
+        let max_gap = if years { YEAR_HEADER_GAP_PITCH_MULT } else { HEADER_GAP_PITCH_MULT } * pitch;
+        if claimed[j] || !(gap > 0.0 && gap <= max_gap) {
+            break;
+        }
+        if !years && !styled_as_header(&lines[j], &lines[hit.start]) {
+            break;
+        }
         found.push((j, row));
         below = j;
     }

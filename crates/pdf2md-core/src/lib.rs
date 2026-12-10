@@ -140,6 +140,10 @@ mod regression_tests_charts;
 #[cfg(test)]
 mod regression_tests_charts_guards;
 #[cfg(test)]
+mod regression_tests_annex_tables;
+#[cfg(test)]
+mod regression_tests_annex_flows;
+#[cfg(test)]
 mod regression_tests_ruled_report_tables;
 #[cfg(test)]
 mod regression_tests_actual_text;
