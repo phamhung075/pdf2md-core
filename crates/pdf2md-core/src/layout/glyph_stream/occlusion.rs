@@ -2,21 +2,26 @@
 // SPDX-License-Identifier: BSL-1.1
 // Licensed under the Business Source License 1.1 (BSL-1.1).
 
-//! Text painted over by a later opaque paper-white fill.
+//! Text painted over by a later opaque fill.
 //!
 //! Some report producers export a chart twice into the page: a first copy,
 //! then an opaque white rectangle over the whole chart box, then a second copy
 //! at a slightly different scale and offset. Only the second copy is visible,
 //! but both are in the content stream; because the scales differ the two copies
 //! drift apart along a line, so line building interleaves them character by
-//! character and the overstrike dedupe marks everything bold.
+//! character and the overstrike dedupe marks everything bold. Report templates
+//! do the same with colour: a placeholder caption is left in every figure and
+//! the opaque coloured caption band is painted over it before the real caption
+//! is drawn on top, on almost the same baseline.
 //!
-//! The walker records every such white-out as an [`Occluder`] together with the
+//! The walker records every such cover as an [`Occluder`] together with the
 //! number of spans drawn before it; [`drop_occluded`] then removes each span a
-//! *later* white-out fully covers. Only a single axis-aligned rectangle filled
-//! with paper white, at full opacity, under a known rectangular clip counts —
-//! anything less certain (translucency, soft masks, blend modes, non-rectangular
-//! clips, unknown colour spaces, partial cover) keeps the text.
+//! *later* cover fully covers. Only a single axis-aligned rectangle filled with
+//! a known device colour, at full opacity, under a known rectangular clip
+//! counts — anything less certain (translucency, soft masks, blend modes,
+//! overprint of a coloured fill, patterns and unknown colour spaces, optional
+//! content, glyph-outline or other non-rectangular clips, partial cover) keeps
+//! the text.
 
 use super::*;
 
@@ -36,13 +41,16 @@ const CORNER_EPS_PT: f64 = 0.05;
 /// Vertices of a closed rectangle subpath (the closing point may repeat the first).
 const RECT_CORNERS: usize = 4;
 /// Saved paint states kept per content stream; deeper `q` nesting is ignored
-/// so a malformed stream cannot grow the stack without bound.
+/// so a malformed stream cannot grow the stack without bound. The same cap
+/// bounds the marked-content stack.
 const MAX_PAINT_STACK: usize = 64;
+/// First text rendering mode (`Tr`) that adds the glyph outlines to the clip.
+const TR_FIRST_CLIP_MODE: f64 = 4.0;
 
 /// Axis-aligned device rectangle `(x0, y0, x1, y1)`.
 pub(super) type Rect = (f64, f64, f64, f64);
 
-/// An opaque white-out: hides every span with index `< before` inside `rect`.
+/// An opaque cover: hides every span with index `< before` inside `rect`.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Occluder {
     pub rect: Rect,
@@ -60,14 +68,41 @@ enum Space {
     Unknown,
 }
 
+/// What the current fill colour paints.
+#[derive(Clone, Copy, PartialEq)]
+enum Fill {
+    /// Paper white.
+    White,
+    /// A known device colour other than white.
+    Ink,
+    /// A pattern, an unresolved space or an incomplete operand list.
+    Unknown,
+}
+
+impl Fill {
+    fn of(vals: &[f64], space: Space) -> Self {
+        if space == Space::Unknown || vals.is_empty() {
+            Fill::Unknown
+        } else if all_white(vals, space) {
+            Fill::White
+        } else {
+            Fill::Ink
+        }
+    }
+}
+
 /// The part of the graphics state that decides whether a fill hides text.
 #[derive(Clone, Copy)]
 pub(super) struct PaintState {
     space: Space,
-    fill_white: bool,
+    fill: Fill,
     alpha_opaque: bool,
     no_soft_mask: bool,
     normal_blend: bool,
+    /// Fill overprint (`op`): a coloured fill may then leave what is below.
+    overprint: bool,
+    /// Text rendering mode adds glyph outlines to the clip (`Tr` 4–7).
+    text_clip_mode: bool,
     /// Current clip as a rectangle; `None` once a non-rectangular clip is set.
     clip: Option<Rect>,
 }
@@ -78,16 +113,23 @@ impl PaintState {
     pub(super) fn page() -> Self {
         PaintState {
             space: Space::Additive,
-            fill_white: false,
+            fill: Fill::Ink,
             alpha_opaque: true,
             no_soft_mask: true,
             normal_blend: true,
+            overprint: false,
+            text_clip_mode: false,
             clip: Some((f64::NEG_INFINITY, f64::NEG_INFINITY, f64::INFINITY, f64::INFINITY)),
         }
     }
 
     fn hides(&self) -> bool {
-        self.fill_white && self.alpha_opaque && self.no_soft_mask && self.normal_blend
+        let paints = match self.fill {
+            Fill::White => true,
+            Fill::Ink => !self.overprint,
+            Fill::Unknown => false,
+        };
+        paints && self.alpha_opaque && self.no_soft_mask && self.normal_blend
     }
 }
 
@@ -101,6 +143,12 @@ pub(super) struct PaintTracker {
     /// The path holds something that is not a rectangle.
     irregular: bool,
     pending_clip: bool,
+    /// Text was shown in a clip rendering mode since `BT`.
+    text_clip_shown: bool,
+    /// Open marked-content sequences, `true` for optional content that may be
+    /// hidden, and the sequences opened beyond the stack cap.
+    marked: Vec<bool>,
+    marked_overflow: usize,
     pub(super) occluders: Vec<Occluder>,
 }
 
@@ -176,7 +224,14 @@ fn space_of(doc: &Document, chain: &[&Dictionary], name: &[u8]) -> Space {
             Some(b"None") | None => Space::Unknown,
             Some(_) => Space::Subtractive,
         },
-        b"DeviceN" => Space::Subtractive,
+        // A DeviceN space whose colorants are all `/None` paints nothing.
+        b"DeviceN" => {
+            let colorants = arr.get(1).and_then(|o| crate::text_extract::deref(doc, o)).and_then(|o| o.as_array().ok());
+            match colorants {
+                Some(names) if names.iter().any(|n| n.as_name().ok() != Some(b"None")) => Space::Subtractive,
+                _ => Space::Unknown,
+            }
+        }
         b"ICCBased" => {
             let n = arr
                 .get(1)
@@ -202,6 +257,9 @@ impl PaintTracker {
             rects: Vec::new(),
             irregular: false,
             pending_clip: false,
+            text_clip_shown: false,
+            marked: Vec::new(),
+            marked_overflow: 0,
             occluders: Vec::new(),
         }
     }
@@ -209,6 +267,28 @@ impl PaintTracker {
     /// The state a Form XObject invoked now inherits.
     pub(super) fn state(&self) -> PaintState {
         self.state
+    }
+
+    /// Inside optional content that may be hidden (or marked content too deep
+    /// to track): what is painted here may not show, so it hides nothing.
+    pub(super) fn in_optional_content(&self) -> bool {
+        self.marked_overflow > 0 || self.marked.iter().any(|oc| *oc)
+    }
+
+    fn begin_marked(&mut self, optional: bool) {
+        if self.marked.len() < MAX_PAINT_STACK {
+            self.marked.push(optional);
+        } else {
+            self.marked_overflow += 1;
+        }
+    }
+
+    fn end_marked(&mut self) {
+        if self.marked_overflow > 0 {
+            self.marked_overflow -= 1;
+        } else {
+            self.marked.pop();
+        }
     }
 
     fn close_subpath(&mut self) {
@@ -225,7 +305,7 @@ impl PaintTracker {
     fn end_path(&mut self, fills: bool, spans_drawn: usize) {
         self.close_subpath();
         let single = (!self.irregular && self.rects.len() == 1).then(|| self.rects[0]);
-        if fills && self.state.hides() {
+        if fills && self.state.hides() && !self.in_optional_content() {
             if let (Some(r), Some(clip)) = (single, self.state.clip) {
                 if let Some(rect) = intersect(r, clip) {
                     self.occluders.push(Occluder { rect, before: spans_drawn });
@@ -246,6 +326,10 @@ impl PaintTracker {
         let Some(gs) = resource(doc, chain, b"ExtGState", name).and_then(|o| o.as_dict().ok()) else {
             return;
         };
+        // `OP` sets fill overprint too unless `op` is given.
+        if let Some(op) = [b"op".as_slice(), b"OP"].iter().find_map(|k| gs.get(k).ok()?.as_bool().ok()) {
+            self.state.overprint = op;
+        }
         if let Some(ca) = gs.get(b"ca").ok().and_then(num) {
             self.state.alpha_opaque = ca >= 1.0;
         }
@@ -266,17 +350,27 @@ impl PaintTracker {
         match op.operator.as_str() {
             "q" if self.stack.len() < MAX_PAINT_STACK => self.stack.push(self.state),
             "Q" => self.state = self.stack.pop().unwrap_or(self.state),
-            "g" => (self.state.space, self.state.fill_white) = (Space::Additive, all_white(&nums, Space::Additive)),
-            "rg" => (self.state.space, self.state.fill_white) = (Space::Additive, all_white(&nums, Space::Additive)),
-            "k" => (self.state.space, self.state.fill_white) = (Space::Subtractive, all_white(&nums, Space::Subtractive)),
+            "g" | "rg" => (self.state.space, self.state.fill) = (Space::Additive, Fill::of(&nums, Space::Additive)),
+            "k" => (self.state.space, self.state.fill) = (Space::Subtractive, Fill::of(&nums, Space::Subtractive)),
             "cs" => {
                 let name = op.operands.first().and_then(|o| o.as_name().ok()).unwrap_or(b"");
                 self.state.space = space_of(doc, chain, name);
                 // A new colour space starts at its initial colour: black for
                 // Gray/RGB, full ink for CMYK / Separation — never white.
-                self.state.fill_white = false;
+                self.state.fill = if self.state.space == Space::Unknown { Fill::Unknown } else { Fill::Ink };
             }
-            "sc" | "scn" => self.state.fill_white = nums.len() == op.operands.len() && all_white(&nums, self.state.space),
+            "sc" | "scn" => {
+                let complete = nums.len() == op.operands.len();
+                self.state.fill = if complete { Fill::of(&nums, self.state.space) } else { Fill::Unknown };
+            }
+            "Tr" => self.state.text_clip_mode = nums.first().is_some_and(|m| *m >= TR_FIRST_CLIP_MODE),
+            "BT" => self.text_clip_shown = false,
+            "Tj" | "TJ" | "'" | "\"" => self.text_clip_shown |= self.state.text_clip_mode,
+            // Glyph outlines are not a rectangle: the clip becomes unknown.
+            "ET" if std::mem::take(&mut self.text_clip_shown) => self.state.clip = None,
+            "BDC" => self.begin_marked(bdc_may_be_hidden(doc, chain, op)),
+            "BMC" => self.begin_marked(false),
+            "EMC" => self.end_marked(),
             "gs" => {
                 if let Some(name) = op.operands.first().and_then(|o| o.as_name().ok()) {
                     self.set_gs(doc, chain, name);
@@ -308,7 +402,7 @@ impl PaintTracker {
     }
 }
 
-/// Append a Form XObject's spans and white-outs to its caller's. `bbox` is the
+/// Append a Form XObject's spans and covers to its caller's. `bbox` is the
 /// form's device `/BBox` clip: spans whose origin falls outside it are dropped
 /// (1 pt slack) and white-outs are clipped to it. White-out indices are
 /// rebased onto the caller's span list.
@@ -345,7 +439,7 @@ pub(super) fn merge_form(
     }
 }
 
-/// Remove every horizontal span fully covered by a white-out painted after it.
+/// Remove every horizontal span fully covered by a cover painted after it.
 pub(super) fn drop_occluded(spans: &mut Vec<Span>, occluders: &[Occluder]) {
     if occluders.is_empty() {
         return;

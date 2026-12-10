@@ -132,6 +132,8 @@ mod regression_tests_numbered_grid_tests;
 #[cfg(test)]
 mod regression_tests_layered_copy;
 #[cfg(test)]
+mod regression_tests_covered_text;
+#[cfg(test)]
 mod regression_tests_overprint;
 #[cfg(test)]
 mod regression_tests_repeated_caption;

@@ -30,6 +30,8 @@ use region_render::*;
 pub use extract::*;
 mod occlusion;
 use occlusion::*;
+mod optional_content;
+use optional_content::{bdc_may_be_hidden, may_be_hidden};
 mod overprint;
 use overprint::drop_offset_overprints;
 mod ink;

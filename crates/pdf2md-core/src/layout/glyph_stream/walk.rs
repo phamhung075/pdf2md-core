@@ -454,8 +454,11 @@ pub(super) fn walk_glyphs(
                     form_path.pop();
                 }
                 // `/BBox` clips the form's painted content: keep only spans
-                // whose baseline falls inside it, and clip its white-outs.
-                merge_form(&mut spans, &mut paint.occluders, sub.spans, sub.occluders, clip);
+                // whose baseline falls inside it, and clip its covers. A form
+                // in optional content may not be painted: it covers nothing.
+                let optional = form.dict.get(b"OC").is_ok_and(|oc| may_be_hidden(doc, oc)) || paint.in_optional_content();
+                let covers = if optional { Vec::new() } else { sub.occluders };
+                merge_form(&mut spans, &mut paint.occluders, sub.spans, covers, clip);
                 underline_segs.extend(sub.underline_segs);
                 vertical_segs.extend(sub.vertical_segs);
                 cell_rects.extend(sub.cell_rects);
