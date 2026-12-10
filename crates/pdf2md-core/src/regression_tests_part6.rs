@@ -160,16 +160,27 @@ fn side_by_side_tables_with_different_font_sizes_stay_two_tables() {
     }
 }
 
-/// KNOWN DEFECT (open, pre-existing — identical on the engine before the
-/// side-by-side fix): when the right box starts lower than the left one, the
-/// two boxes' rows no longer share baselines and the pair comes out as one
-/// interleaved table (30pt drop) or as loose lines (8pt drop). The gutter
-/// detection only splits boxes whose rules chain into one frame band.
+/// When the right box starts lower than the left one, the two boxes' rows no
+/// longer share baselines: the offset reads as a page tilt (the ruled grid now
+/// pins the axes), and each box's header search meets the other box's row on
+/// its way up (skipped, it holds nothing inside the box).
 #[test]
-#[ignore = "open defect: side-by-side tables with offset tops are merged"]
 fn side_by_side_tables_with_offset_tops_stay_two_tables() {
     for drop in [8.0, 30.0] {
         let (a, b) = (numeric(0, 1, 5, 10.0, 17.0), numeric(1, 1, 5, 10.0, 17.0));
+        assert_separate_tables(&[&a, &b], &convert(offset_side_by_side_content(&a, &b, 30.0, drop)));
+    }
+}
+
+/// The right box starts whole rows lower, so every right row shares a
+/// baseline with a left row further down and the generic scan fuses the two
+/// boxes line by line. The boxes are far enough apart in height that their
+/// rules no longer chain into one frame: each box is its own frame beside the
+/// other, including a two-column box (three rules, closed by its row rules).
+#[test]
+fn side_by_side_tables_offset_by_whole_rows_stay_two_tables() {
+    for (value_cols, drop) in [(1, 34.0), (2, 34.0), (1, 51.0), (2, 51.0)] {
+        let (a, b) = (numeric(0, value_cols, 5, 10.0, 17.0), numeric(1, value_cols, 5, 10.0, 17.0));
         assert_separate_tables(&[&a, &b], &convert(offset_side_by_side_content(&a, &b, 30.0, drop)));
     }
 }

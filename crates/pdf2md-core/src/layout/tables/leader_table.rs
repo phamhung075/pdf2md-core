@@ -345,6 +345,19 @@ fn covers_hits(tables: &[TableHit], hits: &[TableHit], kinds: &[Option<RowKind>]
         .all(|i| tables.iter().any(|t| (t.start..=t.end).contains(&i)))
 }
 
+/// Whether dense `tables` would swallow two hits that sit side by side
+/// (overlapping lines, disjoint x-ranges). A dense rebuild reads whole visual
+/// lines; two tables drawn beside each other share those lines, and fusing
+/// them glues each left row to the right row on its baseline.
+fn joins_side_by_side(tables: &[TableHit], hits: &[TableHit]) -> bool {
+    let lines_meet = |a: &TableHit, b: &TableHit| a.start <= b.end && b.start <= a.end;
+    let beside = |a: &TableHit, b: &TableHit| lines_meet(a, b) && (a.bbox.x1 <= b.bbox.x0 || b.bbox.x1 <= a.bbox.x0);
+    tables.iter().any(|t| {
+        let under: Vec<&TableHit> = hits.iter().filter(|h| lines_meet(t, h)).collect();
+        under.iter().enumerate().any(|(i, a)| under[i + 1..].iter().any(|b| beside(a, b)))
+    })
+}
+
 /// Rebuild every dot-leader statistical table on the page and drop the
 /// generic hits overlapping it. Pages without one are returned unchanged.
 pub fn apply_leader_table_model(lines: &[Vec<Span>], hits: Vec<TableHit>) -> Vec<TableHit> {
@@ -360,7 +373,7 @@ pub fn apply_leader_table_model(lines: &[Vec<Span>], hits: Vec<TableHit>) -> Vec
     let mut tables: Vec<TableHit> = Vec::new();
     for run in candidate_runs(lines, &kinds) {
         let (rebuilt, dense) = run_tables(lines, &rows, &kinds, &run);
-        if dense && !covers_hits(&rebuilt, &hits, &kinds) {
+        if dense && (!covers_hits(&rebuilt, &hits, &kinds) || joins_side_by_side(&rebuilt, &hits)) {
             continue;
         }
         for t in rebuilt {

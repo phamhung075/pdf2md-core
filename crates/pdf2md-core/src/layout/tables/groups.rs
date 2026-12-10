@@ -89,9 +89,14 @@ pub(super) fn group_tables(tables: &[TableHit]) -> Vec<TableGroup> {
         let mut placed = false;
         for g in groups.iter_mut().rev() {
             let line_overlap = h.start <= g.end && h.end >= g.start;
+            // Only members sharing a line with `h` can collide with it: in two
+            // columns of stacked boxes (staggered so each box meets one or two
+            // boxes of the other column) a box sits under an earlier box of its
+            // own column, not beside it.
             let x_disjoint = g
                 .hits
                 .iter()
+                .filter(|m| h.start <= m.end && h.end >= m.start)
                 .all(|m| h.bbox.x1 <= m.bbox.x0 || h.bbox.x0 >= m.bbox.x1);
             if line_overlap && x_disjoint {
                 g.start = g.start.min(h.start);
@@ -120,3 +125,7 @@ pub(super) fn group_tables(tables: &[TableHit]) -> Vec<TableGroup> {
     }
     out
 }
+
+#[cfg(test)]
+#[path = "groups_tests.rs"]
+mod tests;

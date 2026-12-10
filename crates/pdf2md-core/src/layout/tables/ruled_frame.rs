@@ -25,6 +25,7 @@
 //! takes the band from the *interior* rules only, so the outer border's
 //! full-page extent cannot annex rows below the table.
 
+mod boxed;
 mod detect;
 mod gutter;
 mod header_frame;
@@ -36,6 +37,7 @@ mod strip;
 use model::{
     build_frame_table, row_rules_of, frame_encloses_single_cells, frame_is_cell_grid, hit_folds_values_only, is_grid_frame,
 };
+use boxed::{every_box_labelled, has_side_sibling};
 use detect::find_frames;
 use header_frame::with_body_below;
 use rows::build_row;
@@ -243,21 +245,7 @@ fn hit_folds_lines(lines: &[Vec<Span>], frame: &Frame, hit: &TableHit) -> bool {
 /// drawn grids each rebuild one half. A lone long-rule frame that merely spans
 /// stacked statement fragments has no sibling and must not re-columnize them.
 fn side_by_side_flags(frames: &[Frame]) -> Vec<bool> {
-    frames
-        .iter()
-        .enumerate()
-        .map(|(i, f)| {
-            frames.iter().enumerate().any(|(j, g)| {
-                if i == j {
-                    return false;
-                }
-                let band_overlap = f.lo <= g.hi && g.lo <= f.hi;
-                let x_disjoint = f.boundaries[0] >= g.boundaries[g.ncols()] - EDGE_EPS_PT
-                    || g.boundaries[0] >= f.boundaries[f.ncols()] - EDGE_EPS_PT;
-                band_overlap && x_disjoint
-            })
-        })
-        .collect()
+    (0..frames.len()).map(|i| has_side_sibling(frames, i)).collect()
 }
 
 /// Rebuild each drawn-rule frame that genuinely encloses an existing generic
@@ -329,7 +317,11 @@ pub fn apply_ruled_frame_model_with_rules(
         // A frame made of side-by-side boxes is judged by the columns that
         // carry content; its gutters are the white space between the boxes.
         let ncols = frame.content_ncols();
-        if ncols > MAX_FRAME_COLS {
+        // The dense-grid cap is per table: boxes that each label their own
+        // rows are separate tables; a box of bare values continues its
+        // neighbour's rows, so their columns count together.
+        let table_ncols = if every_box_labelled(lines, frame) { frame.widest_box_ncols() } else { ncols };
+        if table_ncols > MAX_FRAME_COLS {
             continue;
         }
         let covered: Vec<&TableHit> = hits.iter().filter(|h| frame_covers_hit(lines, frame, h)).collect();
@@ -352,7 +344,9 @@ pub fn apply_ruled_frame_model_with_rules(
         let grid_rules = grid_row_rules(frame, horizontal_rules);
         let ruled = !covered.is_empty() && ncols > widest && is_ruled_grid(lines, frame, &grid_rules);
         if covered.is_empty() {
-            if !is_grid_frame(lines, frame) {
+            // Boxes drawn side by side are tables whatever their row
+            // alignment: interleaved baselines defeat the generic passes.
+            if !is_grid_frame(lines, frame) && !frame.is_box_pair() && !side_by_side[fi] {
                 t(|| format!("skip: frame {}cols covered=0", frame.ncols()));
                 continue;
             }

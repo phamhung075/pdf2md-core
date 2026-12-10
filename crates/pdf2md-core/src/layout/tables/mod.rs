@@ -45,6 +45,7 @@ pub use rulers::{find_gap_tables, find_tables, scan_aligned_grids, table_rulers,
 
 mod groups;
 mod note_rows;
+mod stacked_group;
 mod overlap_merge;
 mod value_cells;
 pub(crate) mod value_marks;
@@ -56,7 +57,10 @@ mod note_rows_tests;
 mod note_rows_guard_tests;
 #[cfg(test)]
 mod overlap_merge_guard_tests;
+#[cfg(test)]
+mod stacked_group_tests;
 use groups::{group_tables, spans_outside_active};
+use stacked_group::{emit_stacked, is_stacked};
 #[cfg(test)]
 use groups::de_overlap_tables;
 
@@ -199,7 +203,15 @@ pub(crate) fn render_with_tables_using(
                 }
                 out.push('\n'); // blank line after the table
             };
-            if side_first {
+            if is_stacked(&active) {
+                let mut emit_lines = |out: &mut String, run: &[Vec<Span>]| {
+                    prev_line_y = None; // each run follows a table or a column break
+                    let bands = detect_column_bands(run);
+                    push_band_lines(out, &bands, &mut prev_line_y, &mut list_state, body_size, page_width, render);
+                };
+                emit_stacked(&mut out, &active, &side_content, i, group.end, &mut emit_lines, &emit_table);
+                prev_line_y = None;
+            } else if side_first {
                 emit_side(&mut out, &mut prev_line_y, &mut list_state);
                 for hit in &active {
                     emit_table(&mut out, hit);

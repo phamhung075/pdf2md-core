@@ -43,6 +43,8 @@ mod projection;
 use projection::*;
 mod geometry;
 use geometry::*;
+mod ruled_axes;
+pub use ruled_axes::rules_pin_page_axes;
 
 use crate::cpdf_textpage::{CharInfo, Rect, TextLine, TextWord};
 use crate::layout::glyph_stream::Span;

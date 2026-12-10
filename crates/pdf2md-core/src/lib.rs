@@ -178,6 +178,10 @@ mod regression_tests_side_by_side;
 #[cfg(test)]
 mod regression_tests_side_by_side_edges;
 #[cfg(test)]
+mod regression_tests_side_by_side_offset;
+#[cfg(test)]
+mod regression_tests_lone_box;
+#[cfg(test)]
 mod regression_tests_side_by_side_prose;
 #[cfg(test)]
 mod regression_tests_side_by_side_refine;

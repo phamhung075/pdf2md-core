@@ -26,6 +26,9 @@ const RULE_END_TOL_PT: f64 = 2.0;
 /// Vertical slack when deciding that a horizontal rule belongs to the band
 /// (the top and bottom borders sit on the band's own edges).
 const BAND_Y_TOL_PT: f64 = 2.0;
+/// A box of a side-by-side pair must be ruled into at least this many columns
+/// to build a table on its own (see [`Frame::is_box_pair`]).
+const MIN_BOX_COLS: usize = 2;
 
 /// Column indexes of `boundaries` that are gutters between two abutting boxes
 /// (see the module docs). Only interior columns qualify: a gutter has a box on
@@ -60,6 +63,22 @@ impl Frame {
     /// Columns that carry table content (every column but the gutters).
     pub(super) fn content_ncols(&self) -> usize {
         self.ncols() - self.gutters.len()
+    }
+
+    /// The most columns any one box of the frame holds. A dense-grid cap is a
+    /// statement about one table: two side-by-side boxes are two tables, so
+    /// their columns are not summed.
+    pub(super) fn widest_box_ncols(&self) -> usize {
+        self.sides().iter().map(Frame::ncols).max().unwrap_or(0)
+    }
+
+    /// Is the frame two or more side-by-side boxes, each ruled into at least
+    /// [`MIN_BOX_COLS`] columns? The gutter already proves the boxes (row
+    /// rules end on both its edges, nothing written inside it); interior
+    /// column rules in every box make each one a table rather than a framed
+    /// note, so the pair may build its tables without a generic hit.
+    pub(super) fn is_box_pair(&self) -> bool {
+        !self.gutters.is_empty() && self.sides().iter().all(|s| s.ncols() >= MIN_BOX_COLS)
     }
 
     /// The y-band boundaries `a..=b` agree on: their interior rules' common

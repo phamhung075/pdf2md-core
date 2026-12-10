@@ -253,11 +253,18 @@ pub fn extract_page_glyphs(
     // onto the page axes, so clustering, two-column detection and grid
     // recovery all see axis-aligned rows. On an axis-aligned page the estimator
     // returns a sub-threshold angle and the spans pass through untouched.
-    let skew_deg = crate::layout::skew::estimate_skew_angle_deg_from_spans(
-        &horizontal_spans,
-        crate::layout::skew::DEFAULT_MAX_SKEW_DEG,
-        crate::layout::skew::COARSE_STEP_DEG,
-    );
+    // A page that draws an axis-aligned ruled grid states its own axes: its
+    // text is not tilted against them, whatever pattern its baselines form
+    // (two side-by-side tables whose rows are offset read as a slope).
+    let skew_deg = if crate::layout::skew::rules_pin_page_axes(&vertical_segs, &underline_segs) {
+        0.0
+    } else {
+        crate::layout::skew::estimate_skew_angle_deg_from_spans(
+            &horizontal_spans,
+            crate::layout::skew::DEFAULT_MAX_SKEW_DEG,
+            crate::layout::skew::COARSE_STEP_DEG,
+        )
+    };
     let lines = if skew_deg.abs() >= crate::layout::skew::MIN_SKEW_TO_CORRECT_DEG {
         build_lines(&crate::layout::skew::deskew_spans(&horizontal_spans, skew_deg))
     } else {

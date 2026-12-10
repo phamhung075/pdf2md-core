@@ -129,6 +129,11 @@ pub(super) fn build_frame_table(lines: &[Vec<Span>], frame: &Frame, row_rules: &
                     break;
                 }
                 let row = build_row(&line_words(line), line_size(line), boundaries);
+                // A line with nothing inside the box (the neighbouring box's
+                // row on an offset baseline) is not part of this box at all.
+                if row.iter().all(|c| c.trim().is_empty()) {
+                    continue;
+                }
                 if !is_header_like(&row) {
                     break;
                 }

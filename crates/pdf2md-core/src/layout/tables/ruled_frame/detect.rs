@@ -23,9 +23,10 @@ const RULE_Y_MERGE_MAX_GAP_PT: f64 = 3.0;
 /// A frame's column rule must overlap at least this fraction of the band to
 /// count as one of its separators.
 const MIN_RULE_BAND_COVERAGE: f64 = 0.6;
-/// A frame needs a left rule, a right rule and at least two interior rules, so
-/// at least three columns.
-const MIN_FRAME_RULES: usize = 4;
+/// A frame needs a left rule, a right rule and at least one interior rule, so
+/// at least two columns: a narrow label/value box drawn with only its column
+/// rules is still a table.
+const MIN_FRAME_RULES: usize = 3;
 /// A frame band shorter than this is not a table.
 const MIN_FRAME_HEIGHT_PT: f64 = 24.0;
 /// An outer rule may extend at most this fraction of the band beyond it before
