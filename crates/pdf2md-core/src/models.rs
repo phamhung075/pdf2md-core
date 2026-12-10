@@ -77,7 +77,7 @@ pub struct CanvasTable {
 }
 
 /// Marks a statistical table sets in a value cell that has no data.
-const NO_DATA_MARKS: [&str; 3] = ["..", "...", "\u{2026}"];
+pub(crate) const NO_DATA_MARKS: [&str; 3] = ["..", "...", "\u{2026}"];
 
 impl CanvasTable {
     pub fn new(rows: Vec<Vec<String>>, bbox: BoundingBox) -> Self {

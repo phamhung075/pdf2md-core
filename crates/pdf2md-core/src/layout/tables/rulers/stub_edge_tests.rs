@@ -51,3 +51,23 @@ fn right_aligned_or_flush_labels_gain_no_stub_edge() {
     let flush = [(40.0, 30.0), (40.1, 50.0), (39.9, 20.0), (40.0, 44.0)];
     assert_eq!(stub_edge(&flush), RULERS.to_vec(), "flush stub");
 }
+
+/// UNCTAD WIR 2024 p176: a block of economies flush at one indent under a
+/// single, less indented subregion label ("Central America") that crosses the
+/// economies' edge and vetoes it. The flush indent, shared by most rows, and
+/// the parent label left of it are a two-level stub: its edge is the parent's
+/// start, so the labels are not bucketed with the first value column.
+#[test]
+fn flush_economies_under_one_parent_label_get_the_stub_edge() {
+    let out = stub_edge(&[(62.4, 40.0), (62.4, 25.0), (62.4, 30.0), (56.7, 44.0), (62.4, 20.0), (62.5, 28.0)]);
+    assert_eq!(out[0], 56.7, "{out:?}");
+    assert_eq!(out[1..], RULERS[..]);
+}
+
+/// A shared start held by a minority of the rows, beside labels starting each
+/// at its own place, is no stub level: no edge is added.
+#[test]
+fn minority_shared_start_with_scattered_labels_gains_no_stub_edge() {
+    let scattered = [(120.0, 60.0), (120.1, 60.0), (100.0, 80.0), (152.0, 28.0), (90.0, 30.0)];
+    assert_eq!(stub_edge(&scattered), RULERS.to_vec());
+}

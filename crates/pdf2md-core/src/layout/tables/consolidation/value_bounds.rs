@@ -24,7 +24,7 @@ const WORD_SPACE_EM: f64 = 0.65;
 /// Is `w` a footnote letter left on its own (one lowercase letter, as on a
 /// wrapped label's first line whose values sit on the next)? It marks a
 /// value, it does not start a column.
-fn is_lone_mark(w: &WordTok) -> bool {
+pub(super) fn is_lone_mark(w: &WordTok) -> bool {
     let mut chars = w.text.chars();
     matches!((chars.next(), chars.next()), (Some(c), None) if c.is_ascii_lowercase())
 }
@@ -40,11 +40,12 @@ fn is_right_edge_only(info: &[RowInfo], rows: &[usize], r: f64, tol: f64) -> boo
 
 /// Does the halfway bound between right edges `e1` and `e2` split the column
 /// right-aligned on `e2`: every word of `rows` starting between the edges
-/// ends on `e2` (no column without a ruler of its own between them), and
+/// (a lone footnote letter aside) ends on `e2` (no column without a ruler of
+/// its own between them), and
 /// those words start on both sides of the halfway bound?
 fn halves_edge_column(info: &[RowInfo], rows: &[usize], e1: f64, e2: f64, tol: f64) -> bool {
     let mid = 0.5 * (e1 + e2);
-    let words: Vec<_> = rows.iter().flat_map(|&ri| info[ri].words.iter()).filter(|w| w.x0 > e1 && w.x0 < e2).collect();
+    let words: Vec<_> = rows.iter().flat_map(|&ri| info[ri].words.iter()).filter(|w| w.x0 > e1 && w.x0 < e2 && !is_lone_mark(w)).collect();
     words.iter().all(|w| (w.x1 - e2).abs() <= tol) && words.iter().any(|w| w.x0 < mid) && words.iter().any(|w| w.x0 >= mid)
 }
 

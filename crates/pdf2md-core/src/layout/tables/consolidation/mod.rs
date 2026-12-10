@@ -10,7 +10,7 @@ use crate::models::CELL_LINE_BREAK_PENDING;
 
 mod rows;
 mod value_bounds;
-use value_bounds::window_bounds;
+use value_bounds::{is_lone_mark, window_bounds};
 pub use rows::consolidate_table_rows;
 
 /// Join one matrix cell's same-line `words` into its text.
@@ -273,11 +273,13 @@ pub fn merge_complementary_columns(
         let never_cooccur = table_rows
             .iter()
             .all(|r| r[c].trim().is_empty() || r[c + 1].trim().is_empty());
+        // A footnote letter left on its own (a wrapped label's first line
+        // whose value sits on the next) marks a value: it starts no column.
         let r1_is_start = win_rows.iter().any(|&ri| {
             info[ri]
-                .starts
+                .words
                 .iter()
-                .any(|&s| (s - r1).abs() <= tol * 1.5)
+                .any(|w| (w.x0 - r1).abs() <= tol * 1.5 && !is_lone_mark(w))
         });
         let extends_into = if r1_is_start {
             max_x1_c - r1 > tol
@@ -314,3 +316,5 @@ pub fn merge_complementary_columns(
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod merge_tests;

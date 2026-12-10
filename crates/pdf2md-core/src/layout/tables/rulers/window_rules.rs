@@ -115,8 +115,10 @@ const MIN_ROWS_PER_INDENT: usize = 2;
 /// the first value column's, and the labels are bucketed with that column's
 /// values. When the rows start at two shared indents or more, the leftmost
 /// row start, a column gutter clear of the first ruler, is the stub's edge.
-/// Labels that merely end together (right-aligned chart labels) start at as
-/// many places as there are rows, and share no indent.
+/// One indent shared by most rows with a less indented parent label left of
+/// it is such a stub too. Labels that merely end together (right-aligned
+/// chart labels) start at as many places as there are rows, and share no
+/// indent.
 pub(super) fn with_stub_edge(info: &[RowInfo], rows: &[usize], mut rulers: Vec<f64>, min_gutter: f64, tol: f64) -> Vec<f64> {
     let Some(&first) = rulers.first() else { return rulers };
     let starts: Vec<f64> = rows.iter().filter_map(|&ri| info[ri].starts.first().copied()).filter(|&x| x < first - min_gutter).collect();
@@ -125,7 +127,11 @@ pub(super) fn with_stub_edge(info: &[RowInfo], rows: &[usize], mut rulers: Vec<f
     indents.sort_by(f64::total_cmp);
     indents.dedup_by(|a, b| (*a - *b).abs() <= tol);
     let left = starts.iter().copied().fold(f64::INFINITY, f64::min);
-    if indents.len() >= MIN_STUB_LEVELS {
+    // One indent shared by most rows under a less indented parent label
+    // (economies under the one subregion of the window) is two levels too.
+    let majority = |x: f64| 2 * starts.iter().filter(|&&s| (s - x).abs() <= tol).count() > starts.len();
+    let under_parent = matches!(indents.as_slice(), [x] if majority(*x) && left < x - tol);
+    if indents.len() >= MIN_STUB_LEVELS || under_parent {
         rulers.insert(0, left);
     }
     rulers

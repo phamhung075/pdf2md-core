@@ -368,6 +368,8 @@ pub fn is_tabular_rows(rows: &[Vec<String>]) -> bool {
         let t = c
             .trim()
             .trim_matches(|ch: char| matches!(ch, '€' | '$' | '£' | ' ' | '\u{00a0}'));
+        // A minus set as an en dash or minus sign ("– 7,0") signs an amount.
+        let t = t.strip_prefix(['\u{2013}', '\u{2212}']).unwrap_or(t);
         if t.is_empty() {
             return false;
         }

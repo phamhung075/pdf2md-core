@@ -217,3 +217,41 @@
             "a real table with one prose column was rejected: {rows:?}"
         );
     }
+    /// INSEE TEF 2020 p136: a French balance whose negative values carry an
+    /// en-dash minus ("– 7,0") or a minus sign ("−7,2") beside stopword-dense
+    /// labels ("Impôts sur la production et les importations"). A signed value
+    /// is an amount: its column overrides the stopword veto.
+    #[test]
+    fn dash_signed_values_are_amounts() {
+        for sign in ['\u{2013}', '\u{2212}'] {
+            let rows: Vec<Vec<String>> = [
+                ("Impôts sur la production et les importations", "4,0"),
+                ("Subventions", "8,2"),
+                ("Intérêts", "7,0"),
+                ("Cotisations et prestations sociales", "9,5"),
+                ("Ressources de l’UE", "16,3"),
+                ("Capacité de financement de la Nation", "12,6"),
+            ]
+            .iter()
+            .enumerate()
+            .map(|(i, (a, b))| vec![a.to_string(), if i == 1 { b.to_string() } else { format!("{sign} {b}") }])
+            .collect();
+            assert!(is_tabular_rows(&rows), "{sign}");
+        }
+    }
+
+    /// An en dash inside a cell is a range ("2019–2020"), not a sign: such a
+    /// column is no amount column, and the stopword veto stands.
+    #[test]
+    fn en_dash_ranges_are_not_amounts() {
+        let rows: Vec<Vec<String>> = [
+            ("Impôts sur la production et les importations", "2019–2020"),
+            ("Subventions de la section et des fonds", "2020–2021"),
+            ("Intérêts sur la dette et les prêts", "2021–2022"),
+            ("Cotisations et prestations de la sécurité", "2022–2023"),
+        ]
+        .iter()
+        .map(|(a, b)| vec![a.to_string(), b.to_string()])
+        .collect();
+        assert!(!is_tabular_rows(&rows));
+    }

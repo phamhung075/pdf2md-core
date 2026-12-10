@@ -11,7 +11,8 @@ use super::assign_columns;
 use crate::layout::tables::header_rows::{is_own_header_row, natural_line_pitch};
 use crate::layout::tables::rulers::RowInfo;
 use crate::layout::tables::validation::has_data_tokens;
-use crate::models::{CanvasTable, CELL_LINE_BREAK};
+use crate::layout::tables::value_marks::VALUE_MARK_JOIN;
+use crate::models::{CanvasTable, CELL_LINE_BREAK, NO_DATA_MARKS};
 
 /// Whether a first-column cell is a compact row anchor — a single date/code
 /// token such as "28MAR" or "08DEC" — rather than a descriptive label
@@ -41,6 +42,38 @@ fn is_flagged_value(cell: &str) -> bool {
     flag_ok
         && value.chars().any(|c| c.is_ascii_digit())
         && value.chars().all(|c| c.is_ascii_digit() || matches!(c, ',' | '.' | ' ' | '\u{a0}' | '-' | '\u{2212}' | '\u{2013}'))
+}
+
+/// A label wrapped over two lines sets them closer than this fraction of the
+/// table's row pitch.
+const WRAPPED_LABEL_PITCH_FRAC: f64 = 0.75;
+
+/// Is `cell` one footnote letter left on its own, apart from its value?
+fn is_lone_mark(cell: &str) -> bool {
+    let mut chars = cell.trim().chars();
+    matches!((chars.next(), chars.next()), (Some(c), None) if c.is_ascii_lowercase())
+}
+
+/// Do the lines `curr` and `row` split one record's values between them (a
+/// wrapped label whose values sit between its two lines): both hold values
+/// (figures or no-data marks; the first may hold only a stranded letter),
+/// and no value column holds one in both, unless it is a footnote letter
+/// left over its value?
+fn splits_values(curr: &[String], row: &[String]) -> bool {
+    let is_value = |c: &String| c.chars().any(|ch| ch.is_ascii_digit()) || NO_DATA_MARKS.contains(&c.trim());
+    let holds_value = |r: &[String]| r.iter().skip(1).any(is_value);
+    let apart = curr.iter().zip(row).skip(1).all(|(a, b)| a.trim().is_empty() || b.trim().is_empty() || is_lone_mark(a));
+    let marks_value = |r: &[String]| r.iter().skip(1).any(|c| is_lone_mark(c));
+    (holds_value(curr) || marks_value(curr)) && holds_value(row) && apart
+}
+
+/// Is `row`, `gap` below the open row `curr`, the second line of `curr`'s
+/// wrapped label, the two closer than a row pitch and splitting its values?
+/// Both lines must start with a text label: figure-first lines (a chart's
+/// value labels) are rows of their own.
+fn is_split_record(curr: &[String], row: &[String], gap: f64, pitch: f64) -> bool {
+    let labelled = |r: &[String]| r.first().is_some_and(|c| is_text_column_cell(c));
+    labelled(curr) && labelled(row) && gap < WRAPPED_LABEL_PITCH_FRAC * pitch && splits_values(curr, row)
 }
 
 /// A cell of a genuine *text* column: it carries at least one word of three or
@@ -296,6 +329,8 @@ pub fn consolidate_table_rows(
                         // never be folded into the sparse anchorless line above
                         // it (C2 `036c761a`).
                         true
+                    } else if is_split_record(curr, row_cells, gap, natural_pitch) {
+                        true
                     } else if first_col_curr == first_col_row && filled_count >= 2 && filled_count >= curr_filled {
                         false
                     } else if spine
@@ -337,11 +372,14 @@ pub fn consolidate_table_rows(
 
         if is_continuation {
             let curr = cur_row.as_mut().unwrap();
+            let split = is_split_record(curr, row_cells, gap, natural_pitch);
             for c in 0..num_cols {
                 let s_prev = curr[c].trim();
                 let s_curr = row_cells[c].trim();
                 if s_prev.is_empty() {
                     curr[c] = s_curr.to_string();
+                } else if split && is_lone_mark(s_prev) && !s_curr.is_empty() {
+                    curr[c] = format!("{s_curr}{VALUE_MARK_JOIN}{s_prev}");
                 } else if !s_curr.is_empty() {
                     if s_prev.ends_with('/') || s_prev.ends_with(crate::reflow::WRAP_HYPHENS) {
                         curr[c] = format!("{} {}", s_prev, s_curr);

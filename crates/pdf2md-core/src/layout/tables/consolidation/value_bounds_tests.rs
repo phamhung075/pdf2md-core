@@ -114,3 +114,18 @@ fn moved_value_with_its_mark_keeps_the_edge_bound() {
     let idx: Vec<usize> = (0..info.len()).collect();
     assert_eq!(window_bounds(&info, &idx, &[E1, E2], TOL), vec![E1 + TOL]);
 }
+
+/// UNCTAD WIR 2024 p177: the stranded footnote letter belongs to the first
+/// column's value and starts just right of the first edge, between the two
+/// edges. It ends on neither and opens no column: the second column is still
+/// right-aligned, so the bound is the first edge.
+#[test]
+fn stranded_letter_between_the_edges_keeps_the_edge_bound() {
+    let info = vec![
+        text_row(vec![word("34 101", 210.0, E1), word("34 617", 246.7, E2)]),
+        text_row(vec![word("838", 215.0, E1), word("503", 262.0, E2)]),
+        text_row(vec![word("b", E1 + 0.3, E1 + 1.6)]),
+    ];
+    let idx: Vec<usize> = (0..info.len()).collect();
+    assert_eq!(window_bounds(&info, &idx, &[E1, E2], TOL), vec![E1 + TOL]);
+}
