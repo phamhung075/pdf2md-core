@@ -263,6 +263,75 @@ pub(super) fn flush_path_segs(
     path.clear();
 }
 
+/// Collinear horizontal rule pieces closer than this in `y` ...
+const RULE_RUN_Y_TOL_PT: f64 = 0.5;
+/// ... and in `x` are one rule drawn in pieces (a header rule broken at every
+/// column-rule join).
+const RULE_RUN_JOIN_GAP_PT: f64 = 1.5;
+/// Spans closer than this many em are one text run of the line.
+const TEXT_RUN_GAP_EM: f64 = 0.5;
+/// A rule drawn in pieces (a header rule broken at every column-rule join)
+/// that reaches past either end of the text run above it by more than this
+/// many em is a table rule (a header rule under a centred caption or under a
+/// row of column labels), not an underline: an underline hugs the text it
+/// marks. A single-stroke rule is left to the plain overlap test.
+const MAX_UNDERLINE_OVERHANG_EM: f64 = 2.0;
+
+/// Pieces a rule must be drawn in to count as a table rule.
+const MIN_TABLE_RULE_PIECES: usize = 2;
+
+/// The x-extent of the continuous rule `seg` belongs to (collinear pieces
+/// chained without a gap wider than [`RULE_RUN_JOIN_GAP_PT`]) and its number
+/// of pieces.
+fn rule_run(segs: &[(f64, f64, f64)], seg: (f64, f64, f64)) -> (f64, f64, usize) {
+    let (mut x0, mut x1) = (seg.1, seg.2);
+    loop {
+        let mut grew = false;
+        for &(y, a, b) in segs {
+            if (y - seg.0).abs() <= RULE_RUN_Y_TOL_PT && a <= x1 + RULE_RUN_JOIN_GAP_PT && b >= x0 - RULE_RUN_JOIN_GAP_PT && (a < x0 || b > x1) {
+                x0 = x0.min(a);
+                x1 = x1.max(b);
+                grew = true;
+            }
+        }
+        if !grew {
+            // Distinct pieces: a producer (or the walker) may record one
+            // stroke twice, which is still one piece.
+            let mut starts: Vec<i64> = segs
+                .iter()
+                .filter(|&&(y, a, b)| (y - seg.0).abs() <= RULE_RUN_Y_TOL_PT && a >= x0 && b <= x1)
+                .map(|&(_, a, _)| (a * 10.0).round() as i64)
+                .collect();
+            starts.sort_unstable();
+            starts.dedup();
+            let pieces = starts.len();
+            return (x0, x1, pieces);
+        }
+    }
+}
+
+/// The x-extent of the text run holding the span `(x0, x1)`: neighbours in
+/// `sorted` (`(x0, x1, size)` by `x0`) joined while the gap stays a word space.
+fn text_run(sorted: &[(f64, f64, f64)], span: (f64, f64)) -> (f64, f64) {
+    let (mut x0, mut x1) = span;
+    let Some(at) = sorted.iter().position(|s| s.0 == span.0 && s.1 == span.1) else {
+        return span;
+    };
+    for &(a, b, size) in &sorted[at + 1..] {
+        if a > x1 + TEXT_RUN_GAP_EM * size {
+            break;
+        }
+        x1 = x1.max(b);
+    }
+    for &(a, b, size) in sorted[..at].iter().rev() {
+        if b < x0 - TEXT_RUN_GAP_EM * size {
+            break;
+        }
+        x0 = x0.min(a);
+    }
+    (x0, x1)
+}
+
 /// Mark the spans of each (non-table) visual line that sit directly above a
 /// thin horizontal rule as underlined. A rule qualifies when its device `y` sits
 /// a small distance below the span's baseline (PDF y-axis up) and it horizontally
@@ -276,6 +345,8 @@ pub(super) fn mark_underlines(
         if covered_lines.contains(&li) {
             continue;
         }
+        let mut sorted: Vec<(f64, f64, f64)> = line.iter().map(|s| (s.x, s.x + s.advance, s.size.max(0.1))).collect();
+        sorted.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
         for span in line.iter_mut() {
             if span.is_underline || span.is_vertical {
                 continue;
@@ -295,6 +366,12 @@ pub(super) fn mark_underlines(
                 // same width as the span that overlaps it.
                 let wide_enough = overlap / span_w >= 0.5;
                 let similar_width = (rx1 - rx0).abs() - span_w <= 0.4 * size;
+                let overhang = MAX_UNDERLINE_OVERHANG_EM * size;
+                let (tx0, tx1) = text_run(&sorted, (sx0, sx1));
+                let (ux0, ux1, pieces) = rule_run(segs, (sy, rx0, rx1));
+                if pieces >= MIN_TABLE_RULE_PIECES && (ux0 < tx0 - overhang || ux1 > tx1 + overhang) {
+                    continue;
+                }
                 if wide_enough || (similar_width && overlap > 0.0) {
                     span.is_underline = true;
                     break;

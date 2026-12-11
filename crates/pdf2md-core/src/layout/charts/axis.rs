@@ -40,6 +40,15 @@ const ALIGNED_WINDOW_EM: f64 = 4.0;
 /// A cell above or below a tick is aligned with it within this fraction of
 /// the tick pitch.
 const ALIGNED_PITCH_FRACTION: f64 = 0.3;
+/// A label set at most this fraction of a neighbour's size, its baseline
+/// raised above the neighbour's by up to this many em of the neighbour's
+/// size, is a footnote marker on the neighbour's row (`1995` with `10` raised
+/// after it), not a label on a row of its own.
+const MARK_SIZE_RATIO: f64 = 0.85;
+const MARK_MAX_RISE_EM: f64 = 0.8;
+/// The marker abuts its neighbour: it starts within this many em of the
+/// neighbour's size past (or inside) the neighbour's end.
+const MARK_ABUT_EM: f64 = 0.3;
 /// Plot ink counts when it lies within this many em of the labels.
 const INK_NEAR_EM: f64 = 4.0;
 /// The nearby ink must span at least this fraction of the axis length.
@@ -81,7 +90,7 @@ pub(crate) fn find_axes(toks: &[Tok], ink: &[InkBox]) -> Vec<Axis> {
         runs.extend(stepped_runs(toks, &row, false));
     }
     let axes = dedupe(runs.into_iter().map(|r| make_axis(toks, r.0, r.1)).collect());
-    let inked: Vec<Axis> = axes.into_iter().filter(|a| has_plot_ink(a, ink)).collect();
+    let inked: Vec<Axis> = axes.into_iter().filter(|a| !is_marker_run(a, toks) && has_plot_ink(a, ink)).collect();
     // Only an axis with its own plot ink vouches for the rows it shares: a
     // table's two stepped columns (income "at least" / "less than") do not.
     let on_axis: HashSet<usize> = inked.iter().flat_map(|a| a.toks.iter().copied()).collect();
@@ -266,6 +275,25 @@ fn is_table_line(a: &Axis, toks: &[Tok], on_axis: &HashSet<usize>) -> bool {
         return ticks.len() >= need;
     }
     hits.iter_mut().any(|h| has_shared_column(h, tol, need))
+}
+
+/// Most of the labels are footnote markers raised on the text they follow
+/// (stepped note numbers on consecutive rows of a year column), not ticks.
+fn is_marker_run(a: &Axis, toks: &[Tok]) -> bool {
+    let need = (TABLE_ROW_FRACTION * a.toks.len() as f64).ceil() as usize;
+    let marks = a.toks.iter().filter(|&&ti| toks.iter().any(|o| raised_on(&toks[ti], o))).count();
+    marks >= need
+}
+
+/// Is `mark` set smaller, raised on `base`'s row and abutting its end (a
+/// footnote marker on `base`)?
+fn raised_on(mark: &Tok, base: &Tok) -> bool {
+    let rise = mark.y - base.y;
+    let gap = mark.x0 - base.x1;
+    mark.size <= MARK_SIZE_RATIO * base.size
+        && rise > 0.0
+        && rise <= MARK_MAX_RISE_EM * base.size
+        && gap.abs() <= MARK_ABUT_EM * base.size
 }
 
 /// Some column of `hits` (`(edge, axis row)`), `tol` wide, holds cells on at

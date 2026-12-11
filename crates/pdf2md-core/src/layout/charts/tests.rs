@@ -352,3 +352,34 @@ fn an_untracked_run_at_the_tracked_end_of_spaced_wide_tracked_ticks_is_not_a_con
     let toks = tokenize(&vec![vec![q, q3]]);
     assert!(toks.iter().all(|t| !t.text.contains("Q2Q3")), "{toks:?}");
 }
+
+/// Footnote markers (`10`..`13`) raised on consecutive year stubs step evenly
+/// down the rows like ticks, but each abuts the year it annotates: not an axis.
+#[test]
+fn stepped_footnote_markers_on_year_stubs_are_not_an_axis() {
+    let lines: Vec<Vec<Span>> = (0..4)
+        .map(|i| {
+            let y = 100.0 - 9.5 * i as f64;
+            vec![span(&format!("{}", 1995 - i), 54.0, y, 7.0), span(&format!("{}", 10 + i), 54.0 + 0.556 * 7.0 * 4.0 + 0.3, y + 2.6, 4.5)]
+        })
+        .collect();
+    let toks = tokenize(&lines);
+    let rule = vec![InkBox { x0: 87.0, y0: 60.0, x1: 87.0, y1: 110.0 }];
+    let axes = find_axes(&toks, &rule);
+    assert!(axes.iter().all(|a| !a.toks.iter().any(|&t| toks[t].text == "10")), "{axes:?}");
+}
+
+/// Guard: ticks sitting a little above the baselines of larger prose lines in
+/// a column to their left do not abut that prose, so they stay an axis.
+#[test]
+fn ticks_just_above_prose_baselines_away_from_the_prose_are_an_axis() {
+    let mut lines = tick_lines();
+    for line in lines.iter_mut() {
+        let y = line[0].y - 3.0;
+        line.insert(0, span("prose", 0.0, y, 10.0));
+    }
+    let toks = tokenize(&lines);
+    let axes = find_axes(&toks, &gridlines());
+    assert_eq!(axes.len(), 1, "{axes:?}");
+}
+

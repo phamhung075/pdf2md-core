@@ -6,6 +6,7 @@
 //! the drawn geometry. See [`super`] for the frame model and its policy.
 
 use super::rows::{build_row, cell_is_value, is_header_like, populated};
+use super::spanner::{fold_header_with_spanners, spanner_row};
 use super::strip::{classify_excluded_strip, StripKind};
 use super::super::ledger::column_of;
 use super::super::rulers::{line_words, TableHit};
@@ -14,7 +15,7 @@ use super::{
     MIN_GRID_COLS, MIN_GRID_ROWS, MIN_GRID_TABULAR_ROWS, MIN_TABULAR_ROWS,
 };
 use crate::layout::glyph_stream::Span;
-use crate::layout::tables::header_rows::{fold_header_lines, natural_line_pitch};
+use crate::layout::tables::header_rows::natural_line_pitch;
 use crate::models::{BoundingBox, CELL_LINE_BREAK, CELL_LINE_BREAK_PENDING};
 
 /// A box draws its rows when at least this fraction of consecutive body-line
@@ -103,6 +104,7 @@ pub(super) fn build_frame_table(lines: &[Vec<Span>], frame: &Frame, row_rules: &
     // multi-line header cell is not emitted as headings or as data.
     let mut header: Vec<(usize, Vec<String>)> = Vec::new();
     let mut body_start = 0;
+    let mut spanners: Vec<(usize, Vec<String>)> = Vec::new();
     let pitch_lines: Vec<(f64, f64)> = data.iter().map(|(i, _)| (lines[*i][0].y, line_size(&lines[*i]))).collect();
     let natural_pitch = natural_line_pitch(&pitch_lines).unwrap_or(f64::INFINITY);
     while body_start < data.len() && header.len() < MAX_HEADER_LINES {
@@ -134,7 +136,18 @@ pub(super) fn build_frame_table(lines: &[Vec<Span>], frame: &Frame, row_rules: &
                 if row.iter().all(|c| c.trim().is_empty()) {
                     continue;
                 }
-                if !is_header_like(&row) {
+                // A spanner caption over the value columns belongs to the
+                // header band; the walk continues to the column headers above.
+                // It is checked first: a caption beside a stub label also
+                // reads as a two-cell header line, but its words must stay one
+                // cell rather than be cut at the boundaries they cross.
+                // Only an open frame's header band holds spanners: above a
+                // closed frame's top rule a caption crossing a boundary is a
+                // unit note set flush with the frame edge, not a column group.
+                let spanner = if frame.open { spanner_row(&line_words(line), line_size(line), boundaries) } else { None };
+                if let Some(spanner) = spanner {
+                    spanners.push((j, spanner));
+                } else if !is_header_like(&row) {
                     break;
                 }
                 header.push((j, row));
@@ -162,7 +175,7 @@ pub(super) fn build_frame_table(lines: &[Vec<Span>], frame: &Frame, row_rules: &
 
     let mut rows: Vec<Vec<String>> = Vec::new();
     if !header.is_empty() {
-        rows.extend(fold_header_lines(lines, &header, natural_pitch));
+        rows.extend(fold_header_with_spanners(lines, &header, &spanners, natural_pitch));
     }
     rows.extend(body_rows(lines, body, row_rules));
 

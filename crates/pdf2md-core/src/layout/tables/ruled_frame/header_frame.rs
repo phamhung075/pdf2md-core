@@ -78,7 +78,7 @@ fn head_over_body(lines: &[Vec<Span>], rules: &[f64], head: &TableHit, body: &Ta
     let lo = baseline(body.end)? - EDGE_EPS_PT;
     let hi = lines[head.start].iter().map(|s| s.y).fold(f64::NEG_INFINITY, f64::max) + EDGE_EPS_PT;
     let rule_spans = vec![(lo, hi); boundaries.len()];
-    let whole = Frame { boundaries, lo, hi, gutters: Vec::new(), rule_spans };
+    let whole = Frame { boundaries, lo, hi, gutters: Vec::new(), rule_spans, open: false };
     build_frame_table(lines, &whole, &[])
 }
 

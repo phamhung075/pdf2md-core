@@ -217,3 +217,7 @@ mod sideways_fixture;
 mod regression_tests_sideways_footer;
 #[cfg(test)]
 mod regression_tests_sideways_rules;
+#[cfg(test)]
+mod regression_tests_open_ruled;
+#[cfg(test)]
+mod regression_tests_footnoted_years;

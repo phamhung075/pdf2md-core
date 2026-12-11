@@ -183,6 +183,7 @@ fn frame() -> super::Frame {
         lo: bottom,
         hi: NESTED_TOP,
         gutters: Vec::new(),
+        open: false,
     }
 }
 

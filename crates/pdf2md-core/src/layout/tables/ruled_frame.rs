@@ -30,7 +30,9 @@ mod detect;
 mod gutter;
 mod header_frame;
 mod model;
+mod open_edges;
 mod rows;
+mod spanner;
 mod ruled_grid;
 mod stack;
 mod strip;
@@ -39,6 +41,7 @@ use model::{
 };
 use boxed::{every_box_labelled, has_side_sibling};
 use detect::find_frames;
+use open_edges::is_open_table;
 use header_frame::with_body_below;
 use rows::build_row;
 use ruled_grid::{build_ruled_grid_table, grid_row_rules, is_ruled_grid};
@@ -114,6 +117,9 @@ struct Frame {
     hi: f64,
     gutters: Vec<usize>,
     rule_spans: Vec<(f64, f64)>,
+    /// Outer edges implied by a capping header rule, not drawn (see
+    /// [`open_edges`]).
+    open: bool,
 }
 
 impl Frame {
@@ -346,7 +352,7 @@ pub fn apply_ruled_frame_model_with_rules(
         if covered.is_empty() {
             // Boxes drawn side by side are tables whatever their row
             // alignment: interleaved baselines defeat the generic passes.
-            if !is_grid_frame(lines, frame) && !frame.is_box_pair() && !side_by_side[fi] {
+            if !is_grid_frame(lines, frame) && !frame.is_box_pair() && !side_by_side[fi] && !is_open_table(lines, frame) {
                 t(|| format!("skip: frame {}cols covered=0", frame.ncols()));
                 continue;
             }

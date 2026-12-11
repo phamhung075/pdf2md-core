@@ -108,6 +108,7 @@ impl Frame {
                     hi,
                     gutters: Vec::new(),
                     rule_spans: self.rule_spans[first..=c].to_vec(),
+                    open: self.open,
                 });
             }
             first = c + 1;
