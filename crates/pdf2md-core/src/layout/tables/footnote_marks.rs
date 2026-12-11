@@ -4,7 +4,8 @@
 
 //! Footnote markers on table cells.
 //!
-//! A footnote marker is a smaller digit (or `*`, `†`, ...) raised above the
+//! A footnote marker is a smaller digit (or `*`, `†`, a lower-case letter such
+//! as a release's `r` revised / `p` preliminary, ...) raised above the
 //! label it annotates. The cell builders read a visual line's words by their
 //! horizontal gaps only, so the marker abuts its label and is glued onto it
 //! (`Leveraged loans1`), changing the label's text. Prose already renders such
@@ -43,9 +44,34 @@ fn is_year(word: &str) -> bool {
     word.len() == YEAR_DIGITS && word.parse().is_ok_and(|y: u32| MARKED_YEARS.contains(&y))
 }
 
+/// A letter marker (a release's `r` revised / `p` preliminary, a note's `a`)
+/// holds at most this many lower-case letters: a longer raised group is an
+/// abbreviation's tail (`M` + `me`), not a note.
+const MAX_LETTER_MARK_CHARS: usize = 1;
+
 fn is_mark_text(t: &str) -> bool {
     let n = t.chars().count();
-    (1..=MAX_MARK_CHARS).contains(&n) && t.chars().all(|c| c.is_ascii_digit() || MARK_SYMBOLS.contains(&c))
+    let symbols = (1..=MAX_MARK_CHARS).contains(&n) && t.chars().all(|c| c.is_ascii_digit() || MARK_SYMBOLS.contains(&c));
+    let letters = (1..=MAX_LETTER_MARK_CHARS).contains(&n) && t.chars().all(|c| c.is_ascii_lowercase());
+    symbols || letters
+}
+
+/// Is `word` a label of letters and digits ending in a digit (`Q2`, `H1`)?
+/// A raised letter on it is a note (`Q2` + `r`); a raised digit stays an
+/// exponent or a formula's count (`CO2`).
+fn is_alphanumeric_label(word: &str) -> bool {
+    word.chars().any(char::is_alphabetic) && word.chars().last().is_some_and(|c| c.is_ascii_digit())
+}
+
+/// Does `word` end like a label a marker annotates: a letter or `)`, or an
+/// abbreviation's full stop after a letter (`Sept.`, `Oct.`)?
+fn ends_as_label(word: &str) -> bool {
+    let mut tail = word.chars().rev();
+    match tail.next() {
+        Some('.') => tail.next().is_some_and(char::is_alphabetic),
+        Some(c) => c.is_alphabetic() || c == ')',
+        None => false,
+    }
 }
 
 /// A marker may start this far (em of the label's font) inside the end of the
@@ -93,9 +119,12 @@ fn gap(prev: &Span, next: &Span) -> f64 {
 
 /// The word a marker at `line[i]` annotates: the abutting run of non-blank
 /// text before it, back to the previous word space. `None` when the run
-/// before it is not a label (it ends in a digit: an exponent, not a note),
-/// unless the run is a year (see [`MARKED_YEARS`]).
+/// before it is not a label (see [`ends_as_label`]; a run ending in a digit
+/// takes an exponent, not a note), unless the run is a year (see
+/// [`MARKED_YEARS`]) or the marker is a letter on a label ending in a digit
+/// (see [`is_alphanumeric_label`]).
 fn base_word(line: &[Span], i: usize, label_size: f64) -> Option<String> {
+    let letter_mark = line[i].text.trim().chars().all(|c| c.is_ascii_lowercase());
     let mut word = String::new();
     let mut j = i;
     while j > 0 {
@@ -114,8 +143,7 @@ fn base_word(line: &[Span], i: usize, label_size: f64) -> Option<String> {
         }
         j -= 1;
     }
-    let last = word.chars().last()?;
-    (last.is_alphabetic() || last == ')' || is_year(&word)).then_some(word)
+    (ends_as_label(&word) || is_year(&word) || (letter_mark && is_alphanumeric_label(&word))).then_some(word)
 }
 
 /// `(glued, rendered)` for every footnote marker on `line`: the token the cell
@@ -278,5 +306,68 @@ mod tests {
             let out = mark_cell_footnotes(&[line], vec![hit(vec![vec![glued.as_str(), "5"]])]);
             assert_eq!(out[0].rows[0][0], glued, "rewrote a non-marker");
         }
+    }
+
+    /// A release's revision letters (`r` revised, `p` preliminary) set small
+    /// and raised on a month label, as on a statistical release's header row
+    /// (label 8.97pt, letter 4.98pt, raised 3.81pt).
+    fn month_with_letter(month: &str, letter: &str) -> Vec<Span> {
+        let x1 = 100.0 + 4.485 * month.chars().count() as f64;
+        vec![sp(month, 100.0, 500.0, 8.97), sp(letter, x1, 503.81, 4.98), sp("103.4", 200.0, 500.0, 8.97)]
+    }
+
+    #[test]
+    fn raised_small_letter_after_a_label_is_a_mark() {
+        for (month, letter) in [("May", "r"), ("June", "r"), ("Sept.", "r"), ("Oct.", "p")] {
+            let glued = format!("{month}{letter}");
+            let out = mark_cell_footnotes(&[month_with_letter(month, letter)], vec![hit(vec![vec![glued.as_str(), "103.4"]])]);
+            assert_eq!(out[0].rows[0][0], format!("{month}$^{{{letter}}}$"), "{glued}");
+        }
+    }
+
+    #[test]
+    fn raised_small_letter_after_a_quarter_label_is_a_mark() {
+        let out = mark_cell_footnotes(&[month_with_letter("Q2", "r")], vec![hit(vec![vec!["Q2r", "103.4"]])]);
+        assert_eq!(out[0].rows[0][0], "Q2$^{r}$");
+        // A raised digit on a label ending in a digit stays an exponent.
+        let line = vec![sp("CO2", 100.0, 500.0, 8.0), sp("1", 112.0, 503.2, 6.0)];
+        let out = mark_cell_footnotes(&[line], vec![hit(vec![vec!["CO21", "5"]])]);
+        assert_eq!(out[0].rows[0][0], "CO21");
+    }
+
+    #[test]
+    fn raised_small_letter_in_a_header_cell_is_a_mark() {
+        let base = PlacedWord { text: "Aug.", x0: 100.0, x1: 117.9, y: 500.0, size: 8.97 };
+        let mark = PlacedWord { text: "r", x0: 117.9, x1: 119.6, y: 503.81, size: 4.98 };
+        assert!(is_raised_mark(&mark, &base));
+        let upper = PlacedWord { text: "R", ..mark };
+        assert!(!is_raised_mark(&upper, &base), "an upper-case letter is a word, not a mark");
+    }
+
+    #[test]
+    fn letter_on_the_baseline_or_a_raised_letter_group_is_not_a_mark() {
+        for line in [
+            // Same size, same baseline: part of the word.
+            vec![sp("Total", 100.0, 500.0, 8.0), sp("s", 120.0, 500.0, 8.0)],
+            // A raised group of letters (an abbreviation's superscript tail).
+            vec![sp("M", 100.0, 500.0, 8.0), sp("me", 104.0, 503.2, 5.0)],
+            // An ordinal suffix on a number.
+            vec![sp("1", 100.0, 500.0, 8.0), sp("st", 104.0, 503.2, 5.0)],
+            vec![sp("21", 100.0, 500.0, 8.0), sp("r", 108.0, 503.2, 5.0)],
+        ] {
+            let glued: String = line.iter().map(|s| s.text.as_str()).collect();
+            let out = mark_cell_footnotes(&[line], vec![hit(vec![vec![glued.as_str(), "5"]])]);
+            assert_eq!(out[0].rows[0][0], glued, "rewrote a non-marker");
+        }
+    }
+
+    #[test]
+    fn raised_digit_after_a_letter_abbreviation_is_a_footnote() {
+        let line = vec![sp("Sept.", 100.0, 500.0, 8.0), sp("2", 120.0, 503.2, 6.0)];
+        let out = mark_cell_footnotes(&[line], vec![hit(vec![vec!["Sept.2", "5"]])]);
+        assert_eq!(out[0].rows[0][0], "Sept.$^{2}$");
+        let line = vec![sp("2.", 100.0, 500.0, 8.0), sp("5", 108.0, 503.2, 6.0)];
+        let out = mark_cell_footnotes(&[line], vec![hit(vec![vec!["2.5", "5"]])]);
+        assert_eq!(out[0].rows[0][0], "2.5", "a decimal is not a marked abbreviation");
     }
 }
