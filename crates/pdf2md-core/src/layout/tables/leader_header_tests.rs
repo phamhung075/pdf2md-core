@@ -71,3 +71,103 @@ fn figure_row_above_column_numbers_is_not_a_header_row() {
     let rows = header_over_numbers(["12.5", "13.0"]);
     assert_eq!(rows, [vec!["(1)".to_string(), "(2)".to_string()]]);
 }
+
+/// A stub-column label line ("Kind of Business", set vertically centred in
+/// the header band, nothing over the value columns) between header lines
+/// stays in the header, with every header line above it: a four-line header
+/// over a ruled statistical table.
+#[test]
+fn stub_label_line_inside_a_header_band_is_a_header_row() {
+    let centred = |t: &str, y: f64| vec![span(t, 0.5 * (COLS[0].0 + COLS[1].1) - 0.5 * GLYPH_EM * SIZE * t.len() as f64, y)];
+    let y = |k: f64| DATA_Y + k * LINE_PITCH;
+    let lines = vec![
+        centred("Adjusted", y(5.0)),
+        per_column(["2026", "2025"], y(4.0)),
+        vec![span("Kind of Business", 40.0, y(3.0))],
+        per_column(["Oct.", "Sep."], y(2.0)),
+        per_column(["(a)", "(p)"], y(1.0)),
+        vec![span("Alpha", 40.0, DATA_Y), span("10.5", 210.0, DATA_Y), span("20.5", 270.0, DATA_Y)],
+    ];
+    let rows: Vec<(usize, Vec<String>)> = leader_header_rows(&lines, 5, &cols());
+    let texts: Vec<Vec<&str>> = rows.iter().map(|(_, r)| r.iter().map(String::as_str).collect()).collect();
+    assert_eq!(
+        texts,
+        [
+            vec!["", "Adjusted", ""],
+            vec!["", "2026", "2025"],
+            vec!["Kind of Business", "", ""],
+            vec!["", "Oct.", "Sep."],
+            vec!["", "(a)", "(p)"],
+        ]
+    );
+}
+
+/// Guard: a label-only line with no header line above it (a caption or a
+/// note over the table) is not a header row.
+#[test]
+fn stub_label_line_without_a_header_above_is_not_a_header_row() {
+    let lines = vec![
+        vec![span("Kind of Business", 40.0, DATA_Y + 2.0 * LINE_PITCH)],
+        per_column(["Oct.", "Sep."], DATA_Y + LINE_PITCH),
+        vec![span("Alpha", 40.0, DATA_Y), span("10.5", 210.0, DATA_Y), span("20.5", 270.0, DATA_Y)],
+    ];
+    let rows = leader_header_rows(&lines, 2, &cols());
+    assert_eq!(rows.iter().map(|(i, _)| *i).collect::<Vec<_>>(), [1]);
+}
+
+/// The data row and the column-number row under `above` (top to bottom):
+/// the line indices read as header rows.
+fn header_indices(above: Vec<Vec<Span>>) -> Vec<usize> {
+    let mut lines = above;
+    let n = lines.len() as f64;
+    for (k, l) in lines.iter_mut().enumerate() {
+        for s in l.iter_mut() {
+            s.y = DATA_Y + (n + 1.0 - k as f64) * LINE_PITCH;
+        }
+    }
+    lines.push(per_column(["(a)", "(p)"], DATA_Y + LINE_PITCH));
+    lines.push(vec![span("Alpha", 40.0, DATA_Y), span("10.5", 210.0, DATA_Y), span("20.5", 270.0, DATA_Y)]);
+    let first = lines.len() - 1;
+    leader_header_rows(&lines, first, &cols()).into_iter().map(|(i, _)| i).collect()
+}
+
+/// Guard: without a stub-column label line in the band, at most three header
+/// lines sit over the value columns; a fourth line above them is text over
+/// the table, not header.
+#[test]
+fn a_fourth_header_line_without_a_stub_line_is_not_header() {
+    let rows = header_indices(vec![per_column(["Total", "Other"], 0.0), per_column(["2026", "2025"], 0.0), per_column(["Oct.", "Sep."], 0.0)]);
+    assert_eq!(rows, [1, 2, 3]);
+}
+
+/// Guard: two stub-column label lines in a row are not one header band; the
+/// header ends below them.
+#[test]
+fn two_stub_label_lines_end_the_header() {
+    let stub = |t: &str| vec![span(t, 40.0, 0.0)];
+    let rows = header_indices(vec![per_column(["2026", "2025"], 0.0), stub("Kind of"), stub("Business"), per_column(["Oct.", "Sep."], 0.0)]);
+    assert_eq!(rows, [3, 4]);
+}
+
+/// Guard: a label-only line directly above the body (a section label or the
+/// first row's own label) is not a stub line, even under a header line.
+#[test]
+fn a_label_line_directly_above_the_body_is_not_a_stub_line() {
+    let lines = vec![
+        per_column(["Oct.", "Sep."], DATA_Y + 2.0 * LINE_PITCH),
+        vec![span("Retail sales:", 40.0, DATA_Y + LINE_PITCH)],
+        vec![span("Alpha", 40.0, DATA_Y), span("10.5", 210.0, DATA_Y), span("20.5", 270.0, DATA_Y)],
+    ];
+    assert!(leader_header_rows(&lines, 2, &cols()).is_empty());
+}
+
+/// Guard: a label-column line between header lines that carries a leader,
+/// holds more words than a header cell, or runs into the value area is not a
+/// stub line; the header ends below it.
+#[test]
+fn a_leader_long_or_wide_label_line_is_not_a_stub_line() {
+    for (text, x) in [("Sales..........", 40.0), ("a b c d e f", 40.0), ("Kind of Business", 150.0)] {
+        let rows = header_indices(vec![per_column(["2026", "2025"], 0.0), vec![span(text, x, 0.0)], per_column(["Oct.", "Sep."], 0.0)]);
+        assert_eq!(rows, [2, 3], "{text:?} at {x}");
+    }
+}

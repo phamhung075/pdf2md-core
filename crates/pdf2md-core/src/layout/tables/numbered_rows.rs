@@ -36,7 +36,7 @@ fn has_values(cells: &[String]) -> bool {
 
 /// Line number of body row `i` (label column first), if its label opens with one.
 fn number_of<'a>(rows: &'a [Option<LeaderRow>], body: &[Row], k: usize) -> Option<&'a LineNumber> {
-    rows[body[k].0].as_ref()?.number.as_ref()
+    rows[body[k].0].as_ref()?.reference()
 }
 
 /// Whether a value row's label is nothing but its line number: the number
@@ -95,7 +95,7 @@ fn split_header(line: &[Span], cells: &[String], edge: f64, value_left: f64) -> 
 
 /// A body row with its line number moved into a column of its own.
 fn split_body(row: Option<&LeaderRow>, cells: &[String], edge: f64) -> Vec<String> {
-    let (number, label) = match row.and_then(|r| r.number.as_ref()) {
+    let (number, label) = match row.and_then(LeaderRow::reference) {
         Some(n) => (n.text.clone(), cells[0].strip_prefix(n.text.as_str()).unwrap_or(&cells[0]).trim().to_string()),
         None if bare_number(row, cells, edge) => (cells[0].trim().to_string(), String::new()),
         None => (String::new(), cells[0].clone()),

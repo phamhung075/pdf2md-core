@@ -35,6 +35,7 @@ use super::leader_header::{header_line, leader_header_rows};
 use super::leader_rows::{
     absorb_values, assign_values, is_mark_line, parse_leader_row, supported_columns, value_columns, values_left_of, LeaderRow, ValueColumn,
 };
+use super::leader_split_rows::rejoin_split_rows;
 use super::numbered_rows::apply_line_numbers;
 use super::rulers::{min_gutter_for, TableHit};
 use crate::layout::glyph_stream::Span;
@@ -101,8 +102,8 @@ fn row_kind(row: &LeaderRow) -> Option<RowKind> {
 }
 
 /// Runs of consecutive candidate lines, each a list of line indices. A raised
-/// footnote mark left on a line of its own between two rows does not break a
-/// run.
+/// footnote mark left on a line of its own between two rows, or a label line
+/// joined into the row below it (left empty), does not break a run.
 fn candidate_runs(lines: &[Vec<Span>], kinds: &[Option<RowKind>]) -> Vec<Vec<usize>> {
     let mut runs: Vec<Vec<usize>> = Vec::new();
     for i in 0..lines.len() {
@@ -112,7 +113,7 @@ fn candidate_runs(lines: &[Vec<Span>], kinds: &[Option<RowKind>]) -> Vec<Vec<usi
         let joins = runs.last().and_then(|r| r.last()).is_some_and(|&p| {
             let gap = lines[p][0].y - lines[i][0].y;
             let size = line_font_size(&lines[p]).max(line_font_size(&lines[i]));
-            let between_marks = (p + 1..i).all(|m| is_mark_line(&lines[m], size));
+            let between_marks = (p + 1..i).all(|m| lines[m].is_empty() || is_mark_line(&lines[m], size));
             between_marks && p < i && gap > 0.0 && gap <= MAX_ROW_GAP_EM * size
         });
         if joins {
@@ -361,6 +362,7 @@ fn joins_side_by_side(tables: &[TableHit], hits: &[TableHit]) -> bool {
 /// Rebuild every dot-leader statistical table on the page and drop the
 /// generic hits overlapping it. Pages without one are returned unchanged.
 pub fn apply_leader_table_model(lines: &[Vec<Span>], hits: Vec<TableHit>) -> Vec<TableHit> {
+    let lines = &rejoin_split_rows(lines);
     let rows: Vec<Option<LeaderRow>> = lines.iter().map(|l| parse_leader_row(l)).collect();
     let kinds: Vec<Option<RowKind>> = rows.iter().map(|r| r.as_ref().and_then(row_kind)).collect();
     let dense_rows = rows.iter().zip(&kinds).filter(|(r, k)| is_dense(r.as_ref(), **k)).count();
@@ -394,3 +396,7 @@ pub fn apply_leader_table_model(lines: &[Vec<Span>], hits: Vec<TableHit>) -> Vec
 #[cfg(test)]
 #[path = "leader_table_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "leader_codes_tests.rs"]
+mod codes_tests;

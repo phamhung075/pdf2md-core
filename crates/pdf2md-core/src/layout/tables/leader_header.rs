@@ -21,8 +21,15 @@ use super::leader_rows::{is_value_text, leader_run, ValueColumn};
 use super::rulers::{line_words, min_gutter_for, row_cells};
 use crate::layout::glyph_stream::Span;
 
-/// At most this many header lines sit above the table body.
+/// At most this many header lines over the value columns sit above the
+/// table body.
 const MAX_HEADER_LINES: usize = 3;
+/// A stub-column label line in the header band marks a taller header: each
+/// one allows this many more header lines over the value columns.
+const STUB_EXTRA_HEADER_LINES: usize = 1;
+/// At most this many stub-label lines (a label over the label column only,
+/// set vertically centred in the header band) sit between header lines.
+const MAX_STUB_LINES: usize = 1;
 /// A header line sits at most this many em above the line below it (a blank
 /// row between the header and the body included).
 const MAX_HEADER_GAP_EM: f64 = 3.5;
@@ -198,17 +205,30 @@ pub(super) fn header_line(line: &[Span], cols: &[ValueColumn]) -> Option<(String
         .or_else(|| header_line_at(line, cols, gutter, gutter))
 }
 
+/// The text of `line` when it is a stub-column label: short words wholly
+/// left of the value area, no leader.
+fn stub_label(line: &[Span], cols: &[ValueColumn]) -> Option<String> {
+    let value_left = cols.first()?.x0 - min_gutter_for(line_font_size(line));
+    let words = line_words(line);
+    let text = words.iter().map(|w| w.text.trim()).collect::<Vec<_>>().join(" ");
+    let fits = !words.is_empty() && words.iter().all(|w| w.x1 < value_left);
+    (fits && leader_run(&text).is_none() && text.split_whitespace().count() <= MAX_HEADER_CELL_WORDS).then_some(text)
+}
+
 /// The header lines directly above line `first`, top to bottom, as
 /// `(line index, row)` where a row holds the label column then one cell per
 /// value column. At most one per-column row of data-like labels, the lowest;
 /// above it group rows, and per-column rows of years or words only ("2024
 /// 2025" over "(1) (2)"), never a row of figures (the last row of a table
-/// above).
+/// above). A stub-column label line between two header lines is a header
+/// row of its own (label column only); one with no header line above it is
+/// a caption or note and ends the header.
 pub(super) fn leader_header_rows(lines: &[Vec<Span>], first: usize, cols: &[ValueColumn]) -> Vec<(usize, Vec<String>)> {
     let mut found: Vec<(usize, Vec<String>)> = Vec::new();
+    let mut stubs: Vec<(usize, Vec<String>)> = Vec::new();
     let mut seen_columns = false;
     let mut below = first;
-    while found.len() < MAX_HEADER_LINES && below > 0 {
+    while found.len() - stubs.len() < MAX_HEADER_LINES + STUB_EXTRA_HEADER_LINES * stubs.len() && below > 0 {
         let j = below - 1;
         let (Some(top), Some(next)) = (lines[j].first(), lines[below].first()) else { break };
         let gap = top.y - next.y;
@@ -216,7 +236,19 @@ pub(super) fn leader_header_rows(lines: &[Vec<Span>], first: usize, cols: &[Valu
         if !(gap > 0.0 && gap <= MAX_HEADER_GAP_EM * size) {
             break;
         }
-        let Some((label, kind)) = header_line(&lines[j], cols) else { break };
+        let Some((label, kind)) = header_line(&lines[j], cols) else {
+            match stub_label(&lines[j], cols) {
+                Some(text) if !found.is_empty() && stubs.len() < MAX_STUB_LINES => {
+                    let mut row = vec![String::new(); cols.len() + 1];
+                    row[0] = text;
+                    stubs.push((j, row.clone()));
+                    found.push((j, row));
+                    below = j;
+                    continue;
+                }
+                _ => break,
+            }
+        };
         let placed = match kind {
             HeaderKind::Columns(ref p) if seen_columns && !p.iter().all(|(_, t)| label_like(t)) => break,
             HeaderKind::Columns(p) => {
@@ -232,6 +264,10 @@ pub(super) fn leader_header_rows(lines: &[Vec<Span>], first: usize, cols: &[Valu
         }
         found.push((j, row));
         below = j;
+    }
+    // A stub line with no header line above it is not part of the header.
+    while found.last().is_some_and(|(j, _)| stubs.iter().any(|(s, _)| s == j)) {
+        found.pop();
     }
     found.reverse();
     found

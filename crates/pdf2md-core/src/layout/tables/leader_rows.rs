@@ -28,11 +28,12 @@ const ELLIPSIS_DOTS: usize = 3;
 const PLACEHOLDERS: [&str; 10] = ["-", "\u{2013}", "\u{2014}", "--", "NA", "N/A", "n/a", "(NA)", "(s)", "W"];
 /// Statistical-agency cell symbols standing in for a value: `S` does not meet
 /// publication standards, `X` not applicable, `Z` rounds to zero, `D` withheld
-/// (U.S. Census Bureau releases), bare or in parentheses. Only after a dot
+/// (U.S. Census Bureau releases), bare or in parentheses, and `(*)` an
+/// estimate not available for the row (advance retail-trade releases). Only after a dot
 /// leader and in a row with no second dotted run: a capital letter ending a
 /// line elsewhere is a word ("Appendix D"), and a second dotted run after a
 /// value starts the row of a table beside it ("1947 .... 15.1 X 1986 ....").
-const STAT_SYMBOLS: [&str; 8] = ["S", "X", "Z", "D", "(S)", "(X)", "(Z)", "(D)"];
+const STAT_SYMBOLS: [&str; 9] = ["S", "X", "Z", "D", "(S)", "(X)", "(Z)", "(D)", "(*)"];
 /// Currency signs a producer may draw as their own token before a value.
 const CURRENCY_SIGNS: [&str; 3] = ["$", "\u{20ac}", "\u{a3}"];
 /// Characters a numeric value may carry besides its digits (`*` marks a
@@ -67,6 +68,13 @@ const MARK_SIZE_FRAC: f64 = 0.85;
 /// than a word space, so a label that merely starts with a number ("2023
 /// revenue") keeps it.
 const LINE_NUMBER_GAP_EM: f64 = 0.45;
+/// A classification code (NAICS, SIC, HS) holds at most this many digits.
+const MAX_CODE_DIGITS: usize = 6;
+/// Separator between the codes of a code list ("4411, 4412"); a comma
+/// without the space is a thousands separator.
+const CODE_LIST_SEP: &str = ", ";
+/// The ellipsis glyph: three leader dots in one character.
+const ELLIPSIS: char = '\u{2026}';
 
 /// One visual line read as a statistical-table row.
 #[derive(Debug, Clone)]
@@ -87,6 +95,9 @@ pub(super) struct LeaderRow {
     pub(super) fills: usize,
     /// The label's leading line number, when it is set off from the rest.
     pub(super) number: Option<LineNumber>,
+    /// The label's leading classification code, when it is set off from the
+    /// rest ([`LeaderRow::reference`] prefers a line number).
+    pub(super) code: Option<LineNumber>,
 }
 
 /// A row's leading reference number, still part of [`LeaderRow::label`].
@@ -106,6 +117,14 @@ pub(super) struct ValueColumn {
     pub(super) x1: f64,
 }
 
+impl LeaderRow {
+    /// The row's reference set off before its label: a line number, else a
+    /// classification code.
+    pub(super) fn reference(&self) -> Option<&LineNumber> {
+        self.number.as_ref().or(self.code.as_ref())
+    }
+}
+
 impl ValueColumn {
     pub(super) fn center(&self) -> f64 {
         0.5 * (self.x0 + self.x1)
@@ -123,7 +142,7 @@ pub(super) fn leader_run(text: &str) -> Option<(usize, usize)> {
     let mut run: Option<(usize, usize, usize)> = None; // (start, end, dots)
     for (i, c) in text.char_indices() {
         if is_dot(c) {
-            let weight = if c == '\u{2026}' { ELLIPSIS_DOTS } else { 1 };
+            let weight = if c == ELLIPSIS { ELLIPSIS_DOTS } else { 1 };
             let (start, _, dots) = run.unwrap_or((i, i, 0));
             run = Some((start, i + c.len_utf8(), dots + weight));
         } else if c != ' ' || run.is_none() {
@@ -239,6 +258,40 @@ fn line_number(label: &[WordTok], size: f64) -> Option<LineNumber> {
     })
 }
 
+/// Whether `text` reads as a classification code or a list of them: groups
+/// of at most [`MAX_CODE_DIGITS`] digits, joined by [`CODE_LIST_SEP`].
+fn is_code_text(text: &str) -> bool {
+    let t = text.trim();
+    !t.is_empty() && t.split(CODE_LIST_SEP).all(|g| !g.is_empty() && g.len() <= MAX_CODE_DIGITS && g.chars().all(|c| c.is_ascii_digit()))
+}
+
+/// The leading classification code of label words `label`: one or more
+/// words of digits that read as a code (list), set off from the next word
+/// by more than a word space. At most one run length reads as a code: a
+/// single code is one word without a comma, a list ends every word but the
+/// last in one.
+fn row_code(label: &[WordTok], size: f64) -> Option<LineNumber> {
+    let code_chars = |w: &WordTok| w.text.chars().all(|c| c.is_ascii_digit() || c == ',' || c == ' ');
+    let run = label.iter().take_while(|w| code_chars(w)).count().min(label.len().saturating_sub(1));
+    (1..=run).find_map(|n| {
+        let text = label[..n].iter().map(|w| w.text.trim()).collect::<Vec<_>>().join(" ");
+        let (first, last, next) = (&label[0], &label[n - 1], &label[n]);
+        (is_code_text(&text) && next.x0 - last.x1 >= LINE_NUMBER_GAP_EM * size)
+            .then(|| LineNumber { text, center: 0.5 * (first.x0 + last.x1), rest_x0: next.x0 })
+    })
+}
+
+/// `label` without leader residue at its end: a dot run too short for a
+/// leader set off by a space ("dealers .") or holding an ellipsis glyph
+/// ("parts\u{2026}"). A closing abbreviation period ("Expend.") stays, and so
+/// does a label of residue only.
+fn without_dot_tail(label: &str) -> &str {
+    let stem = label.trim_end_matches(|c: char| is_dot(c) || c == ' ');
+    let tail = &label[stem.len()..];
+    let residue = tail.starts_with(' ') || tail.contains(ELLIPSIS);
+    if residue && !stem.is_empty() { stem } else { label }
+}
+
 /// Whether word `w` of `line` is set above the line's baseline (the median
 /// glyph baseline) by a footnote mark's raise.
 fn is_raised(line: &[Span], w: &WordTok) -> bool {
@@ -317,12 +370,14 @@ pub(super) fn parse_leader_row(line: &[Span]) -> Option<LeaderRow> {
         label_words.pop();
     }
     let label = label_words.iter().map(|w| w.text.as_str()).collect::<Vec<_>>().join(" ");
+    let label = without_dot_tail(&label).to_string();
     let label_x0 = label_words.iter().map(|w| w.x0).fold(f64::INFINITY, f64::min);
     let label_x1 = label_words.iter().map(|w| w.x1).fold(f64::NEG_INFINITY, f64::max);
     let words = label_words.len() + values.len();
     let size = line.iter().map(|s| s.size).fold(0.0, f64::max);
     let number = line_number(&label_words, size);
-    Some(LeaderRow { label, label_x0, label_x1, leader, values, words, fills, number })
+    let code = row_code(&label_words, size);
+    Some(LeaderRow { label, label_x0, label_x1, leader, values, words, fills, number, code })
 }
 
 /// Value columns of `rows`: overlapping value extents merged left to right.

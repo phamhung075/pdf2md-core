@@ -98,7 +98,7 @@ fn leader_followed_by_text_is_not_a_row() {
 #[test]
 fn value_columns_merge_overlapping_extents_and_assign_in_place() {
     let tok = |text: &str, x0: f64, x1: f64| WordTok { text: text.into(), x0, x1 };
-    let row = |values: Vec<WordTok>| LeaderRow { label: "x".into(), label_x0: 0.0, label_x1: 10.0, leader: true, words: values.len() + 1, values, fills: 0, number: None };
+    let row = |values: Vec<WordTok>| LeaderRow { label: "x".into(), label_x0: 0.0, label_x1: 10.0, leader: true, words: values.len() + 1, values, fills: 0, number: None, code: None };
     let rows = [
         row(vec![tok("103.58", 199.4, 214.6), tok("105.19", 221.9, 237.1)]),
         row(vec![tok("1.38", 204.9, 214.5), tok("-", 234.0, 235.7)]),
@@ -323,4 +323,74 @@ fn a_symbol_beside_a_second_table_set_off_by_a_fill_is_not_a_value() {
     ];
     let row = parse_leader_row(&line);
     assert!(row.as_ref().map_or(true, |r| r.values.len() < 5), "{row:?}");
+}
+
+/// A suppressed-value cell `(*)` after a dot leader stands for a value, as
+/// `(S)` and `(NA)` do: the row keeps every cell, the symbols verbatim.
+#[test]
+fn suppressed_star_cells_after_a_leader_are_values() {
+    for size in [6.5, 8.0] {
+        let label = span_at("New car dealers . . . . . . . .", 40.0, size, 0.3);
+        let at = |t: &str, k: f64| span_at(t, 130.0 + k * 6.0 * size, size, 0.5);
+        let row = parse_leader_row(&[label.clone(), at("(*)", 0.0), at("(*)", 1.0), at("102,736", 2.0), at("(NA)", 3.0), at("(S)", 4.0)])
+            .expect("a leader row with suppressed cells");
+        let texts: Vec<&str> = row.values.iter().map(|v| v.text.as_str()).collect();
+        assert_eq!(texts, ["(*)", "(*)", "102,736", "(NA)", "(S)"]);
+        assert_eq!(row.label, "New car dealers");
+        let plain = parse_leader_row(&[span_at("See the note", 40.0, size, 0.5), at("(*)", 0.0)]).expect("plain line");
+        assert!(plain.values.is_empty(), "without a leader a trailing (*) is a note reference");
+    }
+}
+
+/// A classification code (NAICS, up to six digits, or a list of codes) set
+/// off from its label by more than a word space is the row's code; set a word
+/// space apart, or longer than a code, it is label text.
+#[test]
+fn a_classification_code_set_off_from_the_label_is_the_rows_code() {
+    for size in [6.5, 8.0] {
+        let code = |text: &str, gap_em: f64| {
+            let c = span_at(text, 20.0, size, 0.5);
+            let label = span_at("New car dealers . . . . . . . .", c.x + c.advance + gap_em * size, size, 0.3);
+            let v = |t: &str, k: f64| span_at(t, 200.0 + k * 6.0 * size, size, 0.5);
+            parse_leader_row(&[c, label, v("(*)", 0.0), v("1,268,895", 1.0)]).expect("row").code
+        };
+        for text in ["44111", "452311", "4411, 4412"] {
+            let c = code(text, 2.0).unwrap_or_else(|| panic!("{text:?} is a code"));
+            assert_eq!(c.text, text);
+            assert!(c.rest_x0 > c.center);
+        }
+        assert!(code("44111", 0.25).is_none(), "a word space keeps the number in the label");
+        assert!(code("4411234", 2.0).is_none(), "seven digits is not a code");
+        assert!(code("4,411", 2.0).is_none(), "a thousands separator makes a value, not a code list");
+    }
+}
+
+/// A dot run too short to be a leader that ends a label after a space, or an
+/// ellipsis glyph run fused to its last word, is leader residue, never label
+/// text; a closing abbreviation period is the label's own.
+#[test]
+fn a_dot_tail_ending_a_label_is_dropped() {
+    let size = 7.0;
+    let v = |t: &str, k: f64| span_at(t, 150.0 + k * 6.0 * size, size, 0.5);
+    for (label, want) in [
+        ("Total (excl. parts) \u{2026}", "Total (excl. parts)"),
+        ("Auto & other motor veh. dealers .", "Auto & other motor veh. dealers"),
+        ("Retail stores\u{2026}", "Retail stores"),
+        ("Total expend.", "Total expend."),
+    ] {
+        let row = parse_leader_row(&[span_at(label, 40.0, size, 0.4), v("5,822,426", 0.0), v("5.8", 1.0)]).expect("row");
+        assert_eq!(row.label, want, "{label:?}");
+        assert_eq!(row.values.len(), 2);
+    }
+}
+
+/// Guard: a label that is nothing but an ellipsis glyph keeps it: dropping
+/// it would leave the row without a label, and its values out of the table.
+#[test]
+fn a_label_of_an_ellipsis_only_is_kept() {
+    let size = 7.0;
+    let v = |t: &str, k: f64| span_at(t, 150.0 + k * 6.0 * size, size, 0.5);
+    let row = parse_leader_row(&[span_at("\u{2026}", 40.0, size, 0.4), v("5,822,426", 0.0), v("5.8", 1.0)]).expect("row");
+    assert_eq!(row.label, "\u{2026}");
+    assert_eq!(row.values.len(), 2);
 }

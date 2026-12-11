@@ -22,6 +22,7 @@ fn leader_row(label: &str, no: Option<&str>) -> Option<LeaderRow> {
         words: label.split_whitespace().count(),
         fills: 0,
         number: no.map(|t| LineNumber { text: t.to_string(), center: 44.0, rest_x0: 55.0 }),
+        code: None,
     })
 }
 

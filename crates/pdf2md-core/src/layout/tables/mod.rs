@@ -18,6 +18,7 @@ mod header_rows;
 pub mod key_value;
 mod leader_header;
 mod leader_rows;
+mod leader_split_rows;
 pub mod leader_table;
 pub mod ledger;
 pub mod ledger_columns;
