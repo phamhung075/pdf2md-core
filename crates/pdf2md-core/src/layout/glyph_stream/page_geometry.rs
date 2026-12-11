@@ -96,6 +96,54 @@ pub(super) const OVERSTRIKE_MIN_SHIFT_PT: f64 = 0.75;
 /// inside the em-based tolerance above.
 const OVERSTRIKE_MAX_SHIFT_ADVANCE: f64 = 0.5;
 
+/// Share of a run's last glyph, from that glyph's origin, inside which a
+/// following whitespace-only span lies on top of the run's ink. A word space
+/// follows a glyph at its advance; a space that starts before the middle of
+/// the glyph is another object's padding drawn over it (a table cell whose
+/// text object opens with spaces left of its right-aligned value).
+const PADDING_ON_INK_GLYPH: f64 = 0.5;
+/// How far, in ems, the next glyph may start inside the preceding run's
+/// advance and still continue it. A run whose stated advance overruns the
+/// next run by more is wider than its ink (its advance is not a reliable
+/// glyph position), so a space on it is not judged as padding.
+const NEXT_GLYPH_OVERLAP_EM: f64 = 0.1;
+/// Longest run, in glyphs, whose last glyph a padding space is judged
+/// against: a value drawn glyph by glyph or in short kerned pieces. A longer
+/// run's stated advance drifts from its ink (tracking, metrics), so where its
+/// last glyph sits is not known closely enough.
+const MAX_PADDED_RUN_GLYPHS: usize = 3;
+
+/// Drop a whitespace-only span of an x-sorted line that starts on top of the
+/// last glyph of the preceding ink run (see [`PADDING_ON_INK_GLYPH`]) when the
+/// run after it continues that word (starts within a word gap of the run's
+/// end, not inside it). Sorted between two glyphs of one value it split it (`380.9` read
+/// `3 80.9`); it separates nothing. Padding before a real gap, or before
+/// more whitespace, keeps its place.
+fn drop_padding_on_ink(line: &mut Vec<Span>) {
+    let mut kept: Vec<Span> = Vec::with_capacity(line.len());
+    for i in 0..line.len() {
+        let span = &line[i];
+        let next = line[i + 1..].iter().find(|s| !s.text.trim().is_empty());
+        let on_ink = span.text.trim().is_empty()
+            && kept.last().zip(next).is_some_and(|(p, n): (&Span, &Span)| {
+                let count = p.text.chars().count();
+                let glyphs = count.max(1) as f64;
+                let end = p.x + p.advance;
+                let last_glyph_mid = end - PADDING_ON_INK_GLYPH * p.advance / glyphs;
+                let ends_in_ink = p.text.chars().last().is_some_and(|c| !c.is_whitespace());
+                let gap = n.x - end;
+                let continues = !n.text.starts_with(char::is_whitespace)
+                    && gap < crate::layout::reading_order::WORD_GAP_EM * n.size
+                    && gap > -NEXT_GLYPH_OVERLAP_EM * n.size;
+                count <= MAX_PADDED_RUN_GLYPHS && ends_in_ink && continues && span.x < last_glyph_mid
+            });
+        if !on_ink {
+            kept.push(span.clone());
+        }
+    }
+    *line = kept;
+}
+
 /// Group consecutive spans into runs by device baseline y, preserving
 /// stream order, then merge adjacent same-visual-line runs and sort lines
 /// top-to-bottom. This is the line model used both for the plain text renderer
@@ -142,6 +190,7 @@ pub fn build_lines(spans: &[Span]) -> Vec<Vec<Span>> {
         line.sort_by(|a, b| {
             a.x.partial_cmp(&b.x).unwrap_or(std::cmp::Ordering::Equal)
         });
+        drop_padding_on_ink(line);
 
         // Deduplicate overstrike / shadow spans (faux-bolding):
         // In many PDFs (invoices, pay slips, forms), bold text is created by drawing identical
@@ -177,3 +226,7 @@ pub fn build_lines(spans: &[Span]) -> Vec<Vec<Span>> {
 
     lines
 }
+
+#[cfg(test)]
+#[path = "padding_on_ink_tests.rs"]
+mod padding_on_ink_tests;

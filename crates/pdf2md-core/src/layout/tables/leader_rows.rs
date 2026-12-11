@@ -26,11 +26,23 @@ pub(super) const MIN_LEADER_DOTS: usize = 4;
 const ELLIPSIS_DOTS: usize = 3;
 /// Cell texts that stand for a missing value.
 const PLACEHOLDERS: [&str; 10] = ["-", "\u{2013}", "\u{2014}", "--", "NA", "N/A", "n/a", "(NA)", "(s)", "W"];
+/// Statistical-agency cell symbols standing in for a value: `S` does not meet
+/// publication standards, `X` not applicable, `Z` rounds to zero, `D` withheld
+/// (U.S. Census Bureau releases), bare or in parentheses. Only after a dot
+/// leader and in a row with no second dotted run: a capital letter ending a
+/// line elsewhere is a word ("Appendix D"), and a second dotted run after a
+/// value starts the row of a table beside it ("1947 .... 15.1 X 1986 ....").
+const STAT_SYMBOLS: [&str; 8] = ["S", "X", "Z", "D", "(S)", "(X)", "(Z)", "(D)"];
 /// Currency signs a producer may draw as their own token before a value.
 const CURRENCY_SIGNS: [&str; 3] = ["$", "\u{20ac}", "\u{a3}"];
 /// Characters a numeric value may carry besides its digits (`*` marks a
 /// suppressed or combined figure, "**761").
-const VALUE_PUNCT: &str = ".,%()+-\u{2212}\u{2013}$\u{20ac}\u{a3}* ";
+const VALUE_PUNCT: &str = ".,%()+-\u{2212}\u{2013}$\u{20ac}\u{a3}* \u{b1}";
+/// The plus-minus sign of a margin of error ("± 3.6"), which a producer may
+/// draw as its own token before the value, like a currency sign.
+const MARGIN_SIGN: &str = "\u{b1}";
+/// A footnote mark is raised at least this many em above the row's baseline.
+const RAISED_MARK_EM: f64 = 0.25;
 /// A dotted placeholder filling a value cell holds at least this many dots.
 const MIN_FILL_DOTS: usize = 2;
 /// A line number (the row's reference number before its label) has at most
@@ -178,7 +190,10 @@ fn join_currency_signs(words: Vec<WordTok>) -> Vec<WordTok> {
     let mut out: Vec<WordTok> = Vec::with_capacity(words.len());
     for w in words {
         match out.last_mut() {
-            Some(prev) if CURRENCY_SIGNS.contains(&prev.text.trim()) && is_value_text(&w.text) => {
+            Some(prev)
+                if (CURRENCY_SIGNS.contains(&prev.text.trim()) || prev.text.trim() == MARGIN_SIGN)
+                    && is_value_text(&w.text) =>
+            {
                 prev.text = format!("{} {}", prev.text.trim(), w.text.trim());
                 prev.x1 = w.x1;
             }
@@ -224,6 +239,20 @@ fn line_number(label: &[WordTok], size: f64) -> Option<LineNumber> {
     })
 }
 
+/// Whether word `w` of `line` is set above the line's baseline (the median
+/// glyph baseline) by a footnote mark's raise.
+fn is_raised(line: &[Span], w: &WordTok) -> bool {
+    let mut ys: Vec<f64> = line.iter().filter(|s| !s.text.trim().is_empty()).map(|s| s.y).collect();
+    if ys.is_empty() {
+        return false;
+    }
+    ys.sort_by(|a, b| a.total_cmp(b));
+    let baseline = ys[ys.len() / 2];
+    let size = line.iter().map(|s| s.size).fold(0.0, f64::max);
+    let mut glyphs = line.iter().filter(|s| !s.text.trim().is_empty() && s.x >= w.x0 && s.x < w.x1).peekable();
+    glyphs.peek().is_some() && glyphs.all(|s| s.y - baseline >= RAISED_MARK_EM * size)
+}
+
 /// Read `line` as a statistical-table row. With a dot leader, the label is
 /// what precedes it and every token after it must be a value; without one,
 /// the values are the line's trailing run of value tokens. `None` for an
@@ -234,8 +263,15 @@ pub(super) fn parse_leader_row(line: &[Span]) -> Option<LeaderRow> {
         return None;
     }
     // A run of dots after a value (other placeholders between them allowed)
-    // fills an empty value cell, not a leader: a leader follows label text.
-    let after_value = |k: usize| words[..k].iter().rev().find(|w| !is_fill(&w.text)).is_some_and(|w| is_value_text(&w.text));
+    // fills an empty value cell, not a leader: a leader follows label text,
+    // a raised footnote mark on the label included ("Average RSE (%)¹ . . .").
+    let after_value = |k: usize| {
+        words[..k]
+            .iter()
+            .rev()
+            .find(|w| !is_fill(&w.text))
+            .is_some_and(|w| is_value_text(&w.text) && !is_raised(line, w))
+    };
     let leader_at = (0..words.len()).find(|&k| leader_run(&words[k].text).is_some() && !(is_fill(&words[k].text) && after_value(k)));
     let fills;
     let (mut label_words, values, leader) = match leader_at {
@@ -265,7 +301,13 @@ pub(super) fn parse_leader_row(line: &[Span]) -> Option<LeaderRow> {
             (words[..split].to_vec(), values, false)
         }
     };
-    if !values.iter().all(|v| is_value_text(&v.text)) {
+    // A second dotted run among the values, bare or after a number, starts the
+    // row of a table set beside this one; a symbol there is not this row's.
+    let single_leader = fills == 0 && values.iter().all(|v| leader_run(&v.text).is_none());
+    // Without a leader the values are a trailing run of value tokens, so a
+    // symbol is only ever read here after a leader.
+    let symbol = |v: &WordTok| single_leader && STAT_SYMBOLS.contains(&v.text.trim());
+    if !values.iter().all(|v| is_value_text(&v.text) || symbol(v)) {
         return None;
     }
     label_words.retain(|w| !w.text.trim().is_empty());

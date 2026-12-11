@@ -38,6 +38,8 @@ mod ink;
 pub use ink::InkBox;
 mod tracking;
 use tracking::*;
+mod word_spacing;
+use word_spacing::{starts_on_earlier_ink, wide_word_spaced_pieces};
 use ink::InkTracker;
 
 use std::collections::HashMap;

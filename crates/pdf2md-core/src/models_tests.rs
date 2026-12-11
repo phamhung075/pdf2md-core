@@ -91,6 +91,19 @@ fn no_data_marks_alone_do_not_make_a_value_column() {
     assert!(CanvasTable::first_row_is_header(&t.rows), "{:?}", t.rows);
 }
 
+/// A statistical release's grid whose every value column also carries a
+/// margin of error (`± 3.6`) row: those cells are values, so the first data
+/// row ("January | 260 | ...") stays data under a synthesized header.
+#[test]
+fn margin_of_error_rows_keep_first_row_as_data() {
+    let t = table(vec![
+        vec!["January", "260", "144"],
+        vec!["February", "268", "147"],
+        vec!["90 percent confidence interval", "\u{b1} 3.6", "\u{b1} 3.0"],
+    ]);
+    assert!(!CanvasTable::first_row_is_header(&t.rows), "{:?}", t.rows);
+}
+
 /// `budget_exhausted` is an additive JSON field: omitted when false so an
 /// ordinary conversion's JSON is unchanged, present when true.
 #[test]

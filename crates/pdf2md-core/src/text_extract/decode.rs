@@ -119,6 +119,14 @@ impl Codec {
         lens
     }
 
+    /// [`Self::code_lengths`] with each code's space flag (the codes `Tw`
+    /// widens).
+    pub(crate) fn code_spaces(&self, bytes: &[u8]) -> Vec<(usize, bool)> {
+        let mut codes = Vec::new();
+        self.for_each_code(bytes, |len, is_space| codes.push((len, is_space)));
+        codes
+    }
+
     /// Walk the character codes of `bytes`, reporting each code's byte length
     /// and whether it maps to a space. The single source of truth for code
     /// boundaries behind [`Self::code_metrics`] and [`Self::code_lengths`].

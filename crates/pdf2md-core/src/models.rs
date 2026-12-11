@@ -78,6 +78,8 @@ pub struct CanvasTable {
 
 /// Marks a statistical table sets in a value cell that has no data.
 pub(crate) const NO_DATA_MARKS: [&str; 3] = ["..", "...", "\u{2026}"];
+/// The plus-minus sign of a margin of error (`± 3.6`): such a cell is a value.
+const MARGIN_OF_ERROR_SIGN: char = '\u{b1}';
 
 impl CanvasTable {
     pub fn new(rows: Vec<Vec<String>>, bbox: BoundingBox) -> Self {
@@ -147,7 +149,7 @@ impl CanvasTable {
             } else if !matches!(
                 ch,
                 '.' | ',' | '-' | '+' | '%' | '/' | '\'' | ' ' | '\u{00a0}' | '\u{2028}'
-            ) {
+            ) && ch != MARGIN_OF_ERROR_SIGN {
                 return false;
             }
         }

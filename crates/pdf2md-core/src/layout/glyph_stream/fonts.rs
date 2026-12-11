@@ -304,6 +304,29 @@ pub(super) fn push_tj_span(
         }
         return dir;
     }
+    // A run whose `Tw` is column-sized: emit each word at its own position
+    // (see `word_spacing`).
+    let at = |off: f64| {
+        let (ux, uy) = tm.apply(off / 1000.0 * tfs * hz, 0.0);
+        ctm.apply(ux, uy)
+    };
+    let piece_advance = |piece: &[u8]| {
+        width.width(piece).unwrap_or(NO_METRICS_ADVANCE) + spacing_text_units(codec, piece, tc, tw) / tfs * 1000.0
+    };
+    if let Some(pieces) = wide_word_spaced_pieces(codec, bytes, tw, hz, tfs * width.em_scale())
+        .filter(|_| !is_vertical)
+        .filter(|p| starts_on_earlier_ink(spans, at(em_offset), at(em_offset + piece_advance(&bytes[..p[0]])).0))
+    {
+        let (mut offset, mut rest, mut dir) = (em_offset, bytes, None);
+        for len in pieces {
+            let (piece, tail) = rest.split_at(len);
+            let d = push_span(codec, width, piece, offset, tm, ctm, tfs, hz, tc, tw, style, spans);
+            offset += piece_advance(piece);
+            dir = dir.or(d);
+            rest = tail;
+        }
+        return dir;
+    }
     // A two-glyph run whose `Tc` is word-sized: emit each glyph at its own
     // position, so the line pass can tell a word space from letter spacing.
     if let Some(cut) = word_spaced_pair_split(codec, bytes, tc, hz, tfs * width.em_scale())

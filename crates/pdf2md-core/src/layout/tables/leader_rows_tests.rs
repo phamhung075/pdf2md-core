@@ -219,3 +219,108 @@ fn mark_lines_are_small_short_footnote_marks() {
     assert!(!is_mark_line(&[span_at("Total", 100.0, 5.0, 0.5)], row), "a word");
     assert!(!is_mark_line(&[span_at("(a)-b", 100.0, 5.0, 0.5)], row), "punctuation");
 }
+
+/// A statistical agency's cell symbols (`S` does not meet publication
+/// standards, `X` not applicable) are value cells after a leader; without a
+/// leader a trailing capital stays label text.
+#[test]
+fn statistical_cell_symbols_after_a_leader_are_values() {
+    let size = 7.0;
+    let label = span_at("October . . . . . . . .", 40.0, size, 0.3);
+    let at = |t: &str, k: f64| span_at(t, 120.0 + k * 6.0 * size, size, 0.5);
+    let row = parse_leader_row(&[label.clone(), at("257", 0.0), at("S", 1.0), at("112", 2.0), at("(X)", 3.0)])
+        .expect("a leader row with symbol cells");
+    let texts: Vec<&str> = row.values.iter().map(|v| v.text.as_str()).collect();
+    assert_eq!(texts, ["257", "S", "112", "(X)"]);
+    let plain = parse_leader_row(&[span_at("See appendix", 40.0, size, 0.5), at("D", 0.0)]).expect("plain line");
+    assert!(plain.values.is_empty(), "a trailing capital without a leader is a word");
+    assert!(parse_leader_row(&[label, at("257", 0.0), at("A", 1.0)]).is_none(), "other capitals are not values");
+}
+
+/// Gap, in ems, between a label and its raised footnote mark.
+const MARK_GAP_EM: f64 = 0.3;
+
+/// A raised footnote mark after the label ("Average RSE (%) ¹") before the
+/// leader is label text: the leader still separates the label from the values,
+/// it does not read as a dotted fill after a value.
+#[test]
+fn a_raised_mark_before_the_leader_keeps_the_leader() {
+    let size = 7.0;
+    let label = span_at("Average RSE (%)", 40.0, size, 0.5);
+    // The mark stands a word gap right of the label, so it is its own token.
+    let mark = Span { y: 700.0 + 0.4 * size, ..span_at("1", label.x + label.advance + MARK_GAP_EM * size, 0.7 * size, 0.5) };
+    let lead_x = mark.x + mark.advance + 0.3 * size;
+    let leader = span_at(". . . . . . . . . .", lead_x, size, 0.3);
+    let at = |t: &str, k: f64| span_at(t, 160.0 + k * 6.0 * size, size, 0.5);
+    let row = parse_leader_row(&[label, mark, leader, at("5", 0.0), at("5", 1.0), at("X", 2.0), at("8", 3.0)])
+        .expect("a leader row");
+    assert!(row.leader);
+    let texts: Vec<&str> = row.values.iter().map(|v| v.text.as_str()).collect();
+    assert_eq!(texts, ["5", "5", "X", "8"]);
+}
+
+/// A margin of error drawn as a plus-minus sign token before its value
+/// (`±` `7.1`) is one value cell, like a currency sign.
+#[test]
+fn a_separate_plus_minus_sign_joins_its_value() {
+    let size = 7.0;
+    let label = span_at("Confidence interval . . . . . . . .", 40.0, size, 0.3);
+    let at = |t: &str, x: f64| span_at(t, x, size, 0.5);
+    let row = parse_leader_row(&[label, at("\u{b1} 3.6", 160.0), at("\u{b1}", 200.0), at("7.1", 206.0)]).expect("a leader row");
+    let texts: Vec<&str> = row.values.iter().map(|v| v.text.as_str()).collect();
+    assert_eq!(texts, ["\u{b1} 3.6", "\u{b1} 7.1"]);
+}
+
+/// Digit and leader-dot glyph widths, in ems, of the side-by-side fixture.
+const DIGIT_EM: f64 = 0.6;
+const LEADER_EM: f64 = 0.252;
+
+/// Two leader tables set side by side share a visual line: after the left
+/// row's values a second label runs into its own leader. A symbol cell there
+/// does not make the fused line one leader row of five values.
+#[test]
+fn a_symbol_in_a_side_by_side_leader_line_is_not_a_value() {
+    let size = 8.0;
+    // Glyph widths in ems as drawn: digits 0.6, a dot leader run 0.252, `X`
+    // 0.725. The right table's year ends 0.16 pt before its leader, so the
+    // two read as one token ("1986 ......").
+    let num = |t: &str, x: f64| span_at(t, x, size, DIGIT_EM);
+    let dots = |x: f64| span_at(" ......", x, size, LEADER_EM);
+    let line = [
+        num("1947", 227.34),
+        dots(246.70),
+        span_at("15.1", 315.20, size, 0.525),
+        span_at("X", 384.25, size, 0.725),
+        num("1986", 396.05),
+        dots(415.41),
+        span_at("68.0", 481.03, size, 0.525),
+        span_at("1.6", 544.01, size, 0.5),
+    ];
+    let row = parse_leader_row(&line);
+    assert!(row.as_ref().map_or(true, |r| r.values.len() < 5), "{row:?}");
+}
+
+/// The side-by-side line of the test above, with the right table's leader
+/// drawn apart from its year: the leader reads as a dotted fill among the
+/// values, and a symbol cell still does not make the fused line one leader
+/// row.
+#[test]
+fn a_symbol_beside_a_second_table_set_off_by_a_fill_is_not_a_value() {
+    let size = 8.0;
+    const LEADER_GAP_PT: f64 = 3.0;
+    let num = |t: &str, x: f64| span_at(t, x, size, DIGIT_EM);
+    let dots = |x: f64| span_at(" ......", x, size, LEADER_EM);
+    let year_end = 396.05 + 4.0 * DIGIT_EM * size;
+    let line = [
+        num("1947", 227.34),
+        dots(246.70),
+        span_at("15.1", 315.20, size, 0.525),
+        span_at("X", 384.25, size, 0.725),
+        num("1986", 396.05),
+        span_at(". . . . . .", year_end + LEADER_GAP_PT, size, LEADER_EM),
+        span_at("68.0", 481.03, size, 0.525),
+        span_at("1.6", 544.01, size, 0.5),
+    ];
+    let row = parse_leader_row(&line);
+    assert!(row.as_ref().map_or(true, |r| r.values.len() < 5), "{row:?}");
+}
