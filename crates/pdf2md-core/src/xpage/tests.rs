@@ -361,3 +361,27 @@ fn previous_page_table_followed_by_more_table_rows_is_not_merged() {
     let (i2, i4) = (md.find("| a2 | b2 |").expect("row 2"), md.find("| a4 | b4 |").expect("row 4"));
     assert!(i2 < i4, "page order kept: {md}");
 }
+
+/// A group header row over six more header lines (a census appendix table's
+/// stacked column heads), all repeated on the next page: more than the stitch
+/// drops, so the next page keeps its own table, whole header included, rather
+/// than four header lines landing mid-table.
+#[test]
+fn a_continuation_repeating_a_longer_header_is_not_merged() {
+    let extra = [
+        "| | Median | Median |",
+        "| | (dollars) | (dollars) |",
+        "| Characteristic | | |",
+        "| | Number | Margin |",
+        "| | (thou- | of error |",
+        "| | sands) | (±) |",
+    ];
+    let head = format!("| | 2022 | 2023 |\n| --- | --- | --- |\n{}\n", extra.join("\n"));
+    let pages = vec![
+        page(1, &format!("{head}| a1 | 1 | 2 |\n")),
+        page(2, &format!("{head}| a2 | 3 | 4 |\n")),
+    ];
+    let md = run(&pages);
+    assert_eq!(count_table_headers(&md, "| | 2022 | 2023 |"), 2, "{md}");
+    assert!(md.contains(&format!("{head}| a2 | 3 | 4 |")), "page 2 table whole:\n{md}");
+}

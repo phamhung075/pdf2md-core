@@ -46,8 +46,8 @@ struct OpenTable {
     header: Vec<String>,
     /// Index, in `pages[page]`, of the open table's last body line.
     last_row: usize,
-    /// Normalised cells of the rows right under a group header row (see
-    /// [`MAX_EXTRA_HEADER_ROWS`]): the rest of a multi-row header, which a
+    /// Normalised cells of the rows right under a group header row, one more
+    /// than [`MAX_EXTRA_HEADER_ROWS`]: the rest of a multi-row header, which a
     /// continuation repeats.
     extra_header: Vec<Vec<String>>,
     /// Identifier of the caption ("3a") printed above the open table on its
@@ -84,11 +84,17 @@ pub(crate) fn merge_continuation_tables(page_md: &mut [(u32, String)]) {
         // table than the open one's caption starts a new table, whatever its
         // header (see [`caption`]).
         let next_caption = last_caption(&pages[p][..first.start]);
+        // A continuation that repeats more header rows than the stitch drops
+        // (a census appendix table's six stacked column-head lines) stays its
+        // own table: appended, the rest of its header would read as body rows
+        // in the middle of the stitched table.
         let merge_target = match open.as_ref() {
             Some(op)
                 if first.end >= first.start + TABLE_PREFIX_LINES
                     && headers_equal(&op.header, &pages[p][first.start])
-                    && !captions_differ(op.caption.as_ref(), next_caption.as_ref()) =>
+                    && !captions_differ(op.caption.as_ref(), next_caption.as_ref())
+                    && repeated_header_rows(&op.extra_header, &pages[p][first.start + TABLE_PREFIX_LINES..=first.end])
+                        <= MAX_EXTRA_HEADER_ROWS =>
             {
                 Some((op.page, op.last_row + 1))
             }
@@ -143,7 +149,9 @@ fn last_open_table(p: usize, lines: &[String], tables: &[TableSpan]) -> Option<O
     let from = tables.len().checked_sub(2).map_or(0, |k| tables[k].end + 1);
     let header = header_cells(&lines[last.start]);
     let extra_header = if header.iter().any(String::is_empty) {
-        lines[last.start + TABLE_PREFIX_LINES..=last.end].iter().take(MAX_EXTRA_HEADER_ROWS).map(|l| header_cells(l)).collect()
+        // One row past the cap, to tell a longer repeated header (see the
+        // merge) from one the stitch drops whole.
+        lines[last.start + TABLE_PREFIX_LINES..=last.end].iter().take(MAX_EXTRA_HEADER_ROWS + 1).map(|l| header_cells(l)).collect()
     } else {
         Vec::new()
     };
