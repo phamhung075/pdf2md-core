@@ -158,3 +158,23 @@ fn band_label_between_dense_blocks_loses_no_rows() {
         assert!(spans.iter().any(|&(s, e)| s <= i && i <= e), "row {i} left out of every table: {spans:?}");
     }
 }
+
+/// Year spanners over some of the value columns only, each over a rule of
+/// its own (`2025` over the third and fourth columns, `2026` over the last
+/// two, none over the first two), then a row of column labels and dense
+/// rows: the rebuilt table places each spanner at the first column under its
+/// rule.
+#[test]
+fn spanners_over_their_rules_sit_at_the_first_column_they_span() {
+    let col_x0 = |k: usize| FIRST_VALUE_X + k as f64 * COLUMN_PITCH;
+    let col_x1 = |k: usize| col_x0(k) + 4.0 * GLYPH_EM * SIZE;
+    let centred = |t: &str, a: usize, b: usize| span(t, 0.5 * (col_x0(a) + col_x1(b)) - 0.5 * GLYPH_EM * SIZE * t.len() as f64, y_of(0));
+    let mut lines = vec![vec![centred("2025", 2, 3), centred("2026", 4, 5)]];
+    lines.push((0..COLUMNS).map(|k| span(&format!("Q{}", k + 1), col_x0(k) + 4.0, y_of(1))).collect());
+    lines.extend((2..6).map(|i| dense_line(&format!("Row {i}"), y_of(i))));
+    let rule_y = y_of(0) - 1.2;
+    let rules = [(rule_y, col_x0(2) - 2.0, col_x1(3) + 2.0), (rule_y, col_x0(4) - 2.0, col_x1(5) + 2.0)];
+    let out = apply_leader_table_model_with_rules(&lines, Vec::new(), &rules);
+    assert_eq!(out.len(), 1);
+    assert_eq!(out[0].rows[0], ["", "", "", "2025", "", "2026", ""]);
+}

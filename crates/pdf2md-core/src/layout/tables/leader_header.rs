@@ -16,10 +16,15 @@
 //! label sits in the first column of its span and the covered columns stay
 //! empty, with the per-column row as the next table row.
 
+use super::footnote_marks::{is_mark_only_line, is_raised_mark, PlacedWord};
+use super::header_grid::baseline;
 use super::header_rows::line_font_size;
 use super::leader_rows::{is_value_text, leader_run, ValueColumn};
 use super::rulers::{line_words, min_gutter_for, row_cells};
 use crate::layout::glyph_stream::Span;
+
+/// A drawn horizontal rule: `(y, x0, x1)`.
+type Rule = (f64, f64, f64);
 
 /// At most this many header lines over the value columns sit above the
 /// table body.
@@ -151,6 +156,54 @@ fn as_group_row(cells: &[(f64, f64, String)], cols: &[ValueColumn]) -> Option<Ve
     Some(firsts.into_iter().zip(cells.iter().map(|(_, _, t)| t.clone())).collect())
 }
 
+/// A rule under a group label (the line marking the columns it spans) lies
+/// at most this many em below the label's baseline, and not above it.
+const SPANNER_RULE_MAX_DROP_EM: f64 = 1.0;
+/// Rules at one height whose ends lie closer than this are one rule broken
+/// at cell edges (a ruled grid row), not a spanner's own rule.
+const RULE_JOIN_TOL_PT: f64 = 1.0;
+
+/// Is `rule` continued by another rule at its height, end to end?
+fn is_continued(rule: &Rule, rules: &[Rule]) -> bool {
+    let near = |a: f64, b: f64| (a - b).abs() <= RULE_JOIN_TOL_PT;
+    rules.iter().any(|o| near(o.0, rule.0) && (near(o.1, rule.2) || near(o.2, rule.1)))
+}
+
+/// The drawn rule right under a group label spanning `x0..x1` on a line with
+/// baseline `y`: the closest one below within [`SPANNER_RULE_MAX_DROP_EM`]
+/// that runs under the whole label and stands on its own (see
+/// [`is_continued`]).
+fn rule_under(rules: &[Rule], x0: f64, x1: f64, y: f64, size: f64) -> Option<Rule> {
+    rules
+        .iter()
+        .filter(|r| r.0 <= y && r.0 >= y - SPANNER_RULE_MAX_DROP_EM * size && r.1 <= x0 && x1 <= r.2)
+        .max_by(|a, b| a.0.total_cmp(&b.0))
+        .filter(|r| !is_continued(r, rules))
+        .copied()
+}
+
+/// The cells as group labels placed by the rules drawn under them: each label
+/// spans the columns whose centres lie on its own rule and sits in the first
+/// of them. A statistical release draws such a rule under a year spanning
+/// only some columns (`2025` over `Q3 Q4`, none over the annual columns),
+/// which no tiling of all the columns by the labels reads. `None` unless
+/// every label has a rule of its own (one rule under two labels places
+/// neither) over at least one column but not all of them (a rule across the
+/// whole table is the header's own rule, not a spanner's).
+fn ruled_group_row(cells: &[(f64, f64, String)], cols: &[ValueColumn], rules: &[Rule], y: f64, size: f64) -> Option<Vec<(usize, String)>> {
+    let centers: Vec<f64> = cells.iter().map(|(x0, x1, _)| 0.5 * (x0 + x1)).collect();
+    let mut out: Vec<(usize, String)> = Vec::with_capacity(cells.len());
+    for (k, (x0, x1, text)) in cells.iter().enumerate() {
+        let rule = rule_under(rules, *x0, *x1, y, size)?;
+        let on_rule = |c: f64| rule.1 <= c && c <= rule.2;
+        if centers.iter().enumerate().any(|(o, &c)| o != k && on_rule(c)) || cols.iter().all(|col| on_rule(col.center())) {
+            return None;
+        }
+        out.push((cols.iter().position(|col| on_rule(col.center()))?, text.clone()));
+    }
+    Some(out)
+}
+
 /// Narrowest gap between two neighbouring value columns.
 fn narrowest_column_gap(cols: &[ValueColumn]) -> Option<f64> {
     cols.windows(2).map(|p| p[1].x0 - p[0].x1).filter(|g| *g > 0.0).min_by(|a, b| a.total_cmp(b))
@@ -162,8 +215,9 @@ fn label_like(text: &str) -> bool {
 }
 
 /// Read `line` as a header line over `cols` with cells split at `split`; the
-/// value area starts a column `gutter` left of the first column.
-fn header_line_at(line: &[Span], cols: &[ValueColumn], split: f64, gutter: f64) -> Option<(String, HeaderKind)> {
+/// value area starts a column `gutter` left of the first column. Group
+/// labels over drawn `rules` are placed by them (see [`ruled_group_row`]).
+fn header_line_at(line: &[Span], cols: &[ValueColumn], split: f64, gutter: f64, rules: &[Rule]) -> Option<(String, HeaderKind)> {
     let value_left = cols.first()?.x0 - gutter;
     let mut label: Vec<String> = Vec::new();
     let mut cells: Vec<(f64, f64, String)> = Vec::new();
@@ -182,9 +236,13 @@ fn header_line_at(line: &[Span], cols: &[ValueColumn], split: f64, gutter: f64) 
     if cells.is_empty() {
         return None;
     }
+    let ruled = || {
+        let y = baseline(line)?;
+        ruled_group_row(&cells, cols, rules, y, line_font_size(line))
+    };
     let kind = match as_column_row(&cells, cols) {
         Some(row) => HeaderKind::Columns(row),
-        None => HeaderKind::Groups(as_group_row(&cells, cols)?),
+        None => HeaderKind::Groups(ruled().or_else(|| as_group_row(&cells, cols))?),
     };
     Some((label.join(" "), kind))
 }
@@ -198,11 +256,43 @@ fn header_line_at(line: &[Span], cols: &[ValueColumn], split: f64, gutter: f64) 
 /// one group label), so the line is read first with cells split at a fraction
 /// of the narrowest column gap, and at the gutter when that does not read.
 pub(super) fn header_line(line: &[Span], cols: &[ValueColumn]) -> Option<(String, HeaderKind)> {
+    ruled_header_line(line, cols, &[])
+}
+
+/// [`header_line`], with group labels placed by the `rules` drawn under them.
+fn ruled_header_line(line: &[Span], cols: &[ValueColumn], rules: &[Rule]) -> Option<(String, HeaderKind)> {
     let gutter = min_gutter_for(line_font_size(line));
     let dense = narrowest_column_gap(cols).map(|g| DENSE_HEADER_GAP_FRAC * g).filter(|&d| d < gutter);
     dense
-        .and_then(|d| header_line_at(line, cols, d, gutter))
-        .or_else(|| header_line_at(line, cols, gutter, gutter))
+        .and_then(|d| header_line_at(line, cols, d, gutter, rules))
+        .or_else(|| header_line_at(line, cols, gutter, gutter, rules))
+}
+
+/// A span placed on its visual line, for the raised-mark test.
+fn placed(s: &Span) -> PlacedWord<'_> {
+    PlacedWord { text: s.text.trim(), x0: s.x, x1: s.x + s.advance, y: s.y, size: s.size }
+}
+
+/// `row` (the header row read from `labels`) with the marks of the mark-only
+/// line `marks` right above it glued to the labels they are raised on, as
+/// the cell builders glue a mark on its label's own line (the footnote pass
+/// renders it). `None` unless every mark sits on a label of `row`.
+fn with_marks_glued(marks: &[Span], labels: &[Span], row: &[String], cols: &[ValueColumn]) -> Option<Vec<String>> {
+    if !is_mark_only_line(marks) {
+        return None;
+    }
+    let bounds = slot_bounds(cols);
+    let value_left = cols.first()?.x0;
+    let mut out = row.to_vec();
+    for mark in marks.iter().filter(|s| !s.text.trim().is_empty()) {
+        let base = labels.iter().find(|b| !b.text.trim().is_empty() && is_raised_mark(&placed(mark), &placed(b)))?;
+        let center = base.x + 0.5 * base.advance;
+        let cell = if base.x + base.advance < value_left { 0 } else { 1 + bounds.iter().take_while(|&&b| center >= b).count() };
+        let word = base.text.split_whitespace().last()?;
+        let target = out.get_mut(cell).filter(|c| c.split_whitespace().last() == Some(word))?;
+        target.push_str(mark.text.trim());
+    }
+    Some(out)
 }
 
 /// The text of `line` when it is a stub-column label: short words wholly
@@ -223,7 +313,16 @@ fn stub_label(line: &[Span], cols: &[ValueColumn]) -> Option<String> {
 /// above). A stub-column label line between two header lines is a header
 /// row of its own (label column only); one with no header line above it is
 /// a caption or note and ends the header.
+#[cfg(test)]
 pub(super) fn leader_header_rows(lines: &[Vec<Span>], first: usize, cols: &[ValueColumn]) -> Vec<(usize, Vec<String>)> {
+    ruled_leader_header_rows(lines, first, cols, &[])
+}
+
+/// [`leader_header_rows`], with group labels placed by the `rules` drawn
+/// under them. A mark-only line right above a header row (raised marks the
+/// line builder set apart) joins that row, which then starts at the marks'
+/// line.
+pub(super) fn ruled_leader_header_rows(lines: &[Vec<Span>], first: usize, cols: &[ValueColumn], rules: &[Rule]) -> Vec<(usize, Vec<String>)> {
     let mut found: Vec<(usize, Vec<String>)> = Vec::new();
     let mut stubs: Vec<(usize, Vec<String>)> = Vec::new();
     let mut seen_columns = false;
@@ -236,7 +335,16 @@ pub(super) fn leader_header_rows(lines: &[Vec<Span>], first: usize, cols: &[Valu
         if !(gap > 0.0 && gap <= MAX_HEADER_GAP_EM * size) {
             break;
         }
-        let Some((label, kind)) = header_line(&lines[j], cols) else {
+        let marked = found
+            .last()
+            .filter(|(i, _)| *i == below && !stubs.iter().any(|(s, _)| s == i))
+            .and_then(|(_, row)| with_marks_glued(&lines[j], &lines[below], row, cols));
+        if let Some(row) = marked {
+            *found.last_mut().expect("checked above") = (j, row);
+            below = j;
+            continue;
+        }
+        let Some((label, kind)) = ruled_header_line(&lines[j], cols, rules) else {
             match stub_label(&lines[j], cols) {
                 Some(text) if !found.is_empty() && stubs.len() < MAX_STUB_LINES => {
                     let mut row = vec![String::new(); cols.len() + 1];

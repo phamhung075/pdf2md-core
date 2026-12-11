@@ -29,6 +29,17 @@ const MAX_MARK_SIZE_RATIO: f64 = 0.85;
 /// above the label's baseline.
 const MIN_RISE_EM: f64 = 0.12;
 const MAX_RISE_EM: f64 = 0.8;
+/// A marker set at its label's own size (a release that raises its notes
+/// without shrinking them) is at most this many times the label's size
+/// (rounding of the two runs' sizes)...
+const MAX_FULL_SIZE_MARK_RATIO: f64 = 1.02;
+/// ...and its baseline rises at least this many em: a smaller offset between
+/// two runs of one size is baseline jitter, not a superscript.
+const MIN_FULL_SIZE_RISE_EM: f64 = 0.2;
+/// A list of notes on one label (`2,4`): note numbers joined by this
+/// separator, at most [`MAX_MARK_LIST_CHARS`] characters in all.
+const MARK_LIST_SEPARATOR: char = ',';
+const MAX_MARK_LIST_CHARS: usize = 5;
 /// A marker and the glyph run before it are at most this far apart (em of the
 /// label's font): the marker abuts the word it annotates.
 const MAX_ABUT_GAP_EM: f64 = 0.3;
@@ -53,7 +64,32 @@ fn is_mark_text(t: &str) -> bool {
     let n = t.chars().count();
     let symbols = (1..=MAX_MARK_CHARS).contains(&n) && t.chars().all(|c| c.is_ascii_digit() || MARK_SYMBOLS.contains(&c));
     let letters = (1..=MAX_LETTER_MARK_CHARS).contains(&n) && t.chars().all(|c| c.is_ascii_lowercase());
-    symbols || letters
+    symbols || letters || is_mark_list(t)
+}
+
+/// Is `t` a list of note numbers (`2,4`): at least two, each non-empty and
+/// all digits, within [`MAX_MARK_LIST_CHARS`]?
+fn is_mark_list(t: &str) -> bool {
+    let parts: Vec<&str> = t.split(MARK_LIST_SEPARATOR).collect();
+    t.chars().count() <= MAX_MARK_LIST_CHARS
+        && parts.len() >= 2
+        && parts.iter().all(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit()))
+}
+
+/// Is a run of `mark_size` whose baseline sits `rise` above a label of
+/// `label_size` set as a marker: smaller and raised by [`MIN_RISE_EM`], or
+/// at the label's own size and raised by [`MIN_FULL_SIZE_RISE_EM`]; never
+/// above [`MAX_RISE_EM`].
+fn raised_as_mark(mark_size: f64, label_size: f64, rise: f64) -> bool {
+    let label_size = label_size.max(0.1);
+    let min_rise = if mark_size <= MAX_MARK_SIZE_RATIO * label_size {
+        MIN_RISE_EM
+    } else if mark_size <= MAX_FULL_SIZE_MARK_RATIO * label_size {
+        MIN_FULL_SIZE_RISE_EM
+    } else {
+        return false;
+    };
+    (min_rise * label_size..=MAX_RISE_EM * label_size).contains(&rise)
 }
 
 /// Is `word` a label of letters and digits ending in a digit (`Q2`, `H1`)?
@@ -97,8 +133,7 @@ pub(super) fn is_raised_mark(mark: &PlacedWord, base: &PlacedWord) -> bool {
     let rise = mark.y - base.y;
     let gap = mark.x0 - base.x1;
     is_mark_text(mark.text.trim())
-        && mark.size <= MAX_MARK_SIZE_RATIO * size
-        && (MIN_RISE_EM * size..=MAX_RISE_EM * size).contains(&rise)
+        && raised_as_mark(mark.size, size, rise)
         && (-MAX_ABUT_OVERLAP_EM * size..=MAX_ABUT_GAP_EM * size).contains(&gap)
 }
 
@@ -154,9 +189,7 @@ fn line_marks(line: &[Span]) -> Vec<(String, String)> {
         let mark = s.text.trim();
         let label = &line[i - 1];
         let label_size = label.size.max(0.1);
-        let rise = s.y - label.y;
-        let raised = (MIN_RISE_EM * label_size..=MAX_RISE_EM * label_size).contains(&rise);
-        if !is_mark_text(mark) || s.size > MAX_MARK_SIZE_RATIO * label_size || !raised {
+        if !is_mark_text(mark) || !raised_as_mark(s.size, label_size, s.y - label.y) {
             continue;
         }
         let Some(word) = base_word(line, i, label_size) else { continue };
@@ -211,13 +244,36 @@ fn rewrite(rows: &mut [Vec<String>], glued: &str, rendered: &str, line: &[Span])
     }
 }
 
-/// Render the footnote markers on every table's cells as `word$^{n}$`.
+/// Is `line` nothing but marker text: a row of raised marks the line builder
+/// put on a visual line of its own?
+pub(super) fn is_mark_only_line(line: &[Span]) -> bool {
+    line.iter().any(|s| !s.text.trim().is_empty()) && line.iter().all(|s| s.text.trim().is_empty() || is_mark_text(s.text.trim()))
+}
+
+/// `labels` with the marks of the mark-only line above them merged in, left
+/// to right: one visual line again, read by [`line_marks`]. The mark line's
+/// blank runs are left out (a mark follows its label, not a space).
+fn with_marks_above(marks: &[Span], labels: &[Span]) -> Vec<Span> {
+    let marks = marks.iter().filter(|s| !s.text.trim().is_empty());
+    let mut merged: Vec<Span> = labels.iter().chain(marks).cloned().collect();
+    merged.sort_by(|a, b| a.x.total_cmp(&b.x));
+    merged
+}
+
+/// Render the footnote markers on every table's cells as `word$^{n}$`: those
+/// on a label's own visual line, and those on a mark-only line right above
+/// the labels they annotate.
 pub fn mark_cell_footnotes(lines: &[Vec<Span>], mut hits: Vec<TableHit>) -> Vec<TableHit> {
     for hit in &mut hits {
         let end = hit.end.min(lines.len().saturating_sub(1));
-        for line in lines.iter().take(end + 1).skip(hit.start) {
+        for (i, line) in lines.iter().enumerate().take(end + 1).skip(hit.start) {
             for (glued, rendered) in line_marks(line) {
                 rewrite(&mut hit.rows, &glued, &rendered, line);
+            }
+            let Some(below) = lines.get(i + 1).filter(|_| i < end && is_mark_only_line(line)) else { continue };
+            let merged = with_marks_above(line, below);
+            for (glued, rendered) in line_marks(&merged) {
+                rewrite(&mut hit.rows, &glued, &rendered, below);
             }
         }
     }
@@ -225,149 +281,5 @@ pub fn mark_cell_footnotes(lines: &[Vec<Span>], mut hits: Vec<TableHit>) -> Vec<
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn sp(text: &str, x: f64, y: f64, size: f64) -> Span {
-        let advance = 0.5 * size * text.chars().count() as f64;
-        Span {
-            text: text.to_string(),
-            x,
-            y,
-            size,
-            advance,
-            word_advance: advance,
-            is_bold: false,
-            is_italic: false,
-            is_underline: false,
-            is_vertical: false,
-        }
-    }
-
-    fn hit(rows: Vec<Vec<&str>>) -> TableHit {
-        TableHit {
-            start: 0,
-            end: 0,
-            rows: rows.into_iter().map(|r| r.into_iter().map(String::from).collect()).collect(),
-            bbox: crate::models::BoundingBox::new(0.0, 0.0, 1.0, 1.0),
-        }
-    }
-
-    #[test]
-    fn raised_small_digit_after_a_label_is_a_footnote() {
-        let line = vec![sp("Placeholder loan", 100.0, 500.0, 8.0), sp("s", 164.0, 500.0, 8.0), sp("1", 168.0, 503.2, 6.0), sp("1,392", 300.0, 500.0, 8.0)];
-        let out = mark_cell_footnotes(&[line], vec![hit(vec![vec!["Placeholder loans1", "1,392"]])]);
-        assert_eq!(out[0].rows[0], vec!["Placeholder loans$^{1}$", "1,392"]);
-    }
-
-    #[test]
-    fn raised_digits_after_a_year_are_a_footnote() {
-        let line = vec![sp("1995", 100.0, 500.0, 7.0), sp("10", 114.2, 502.6, 4.5), sp("16,240", 300.0, 500.0, 7.0)];
-        let out = mark_cell_footnotes(&[line], vec![hit(vec![vec!["199510", "16,240"]])]);
-        assert_eq!(out[0].rows[0], vec!["1995$^{10}$", "16,240"]);
-    }
-
-    #[test]
-    fn marker_picks_the_row_its_line_reads_not_empty_cells() {
-        let line = vec![sp("1999", 100.0, 500.0, 7.0), sp("9", 114.0, 502.6, 4.5), sp("1,000", 200.0, 500.0, 7.0), sp("4.5", 250.0, 500.0, 7.0)];
-        let rows = vec![vec!["2021", "19999", "", "", ""], vec!["19999", "1,000", "4.5"]];
-        let out = mark_cell_footnotes(&[line], vec![hit(rows)]);
-        assert_eq!(out[0].rows[0][1], "19999");
-        assert_eq!(out[0].rows[1][0], "1999$^{9}$");
-    }
-
-    #[test]
-    fn marker_without_row_evidence_rewrites_the_first_occurrence() {
-        let line = vec![sp("Placeholder loan", 100.0, 500.0, 8.0), sp("s", 164.0, 500.0, 8.0), sp("1", 168.0, 503.2, 6.0)];
-        let out = mark_cell_footnotes(&[line], vec![hit(vec![vec!["Placeholder loans1", "5"], vec!["Placeholder loans1", "6"]])]);
-        assert_eq!(out[0].rows[0][0], "Placeholder loans$^{1}$");
-        assert_eq!(out[0].rows[1][0], "Placeholder loans1");
-    }
-
-    #[test]
-    fn raised_digit_after_a_non_year_number_is_not_a_footnote() {
-        for base in ["1234", "2,500", "1799", "2100", "19950", "01995"] {
-            let x1 = 100.0 + 3.5 * base.len() as f64;
-            let line = vec![sp(base, 100.0, 500.0, 7.0), sp("2", x1, 502.6, 4.5)];
-            let glued = format!("{base}2");
-            let out = mark_cell_footnotes(&[line], vec![hit(vec![vec![glued.as_str(), "5"]])]);
-            assert_eq!(out[0].rows[0][0], glued, "rewrote {base}");
-        }
-    }
-
-    #[test]
-    fn baseline_digit_or_value_is_not_a_footnote() {
-        for line in [
-            vec![sp("Class", 100.0, 500.0, 8.0), sp("1", 120.0, 500.0, 8.0)],
-            vec![sp("10", 100.0, 500.0, 8.0), sp("2", 108.0, 503.2, 6.0)],
-            vec![sp("Class", 100.0, 500.0, 8.0), sp("1", 140.0, 503.2, 6.0)],
-        ] {
-            let glued: String = line.iter().map(|s| s.text.as_str()).collect();
-            let out = mark_cell_footnotes(&[line], vec![hit(vec![vec![glued.as_str(), "5"]])]);
-            assert_eq!(out[0].rows[0][0], glued, "rewrote a non-marker");
-        }
-    }
-
-    /// A release's revision letters (`r` revised, `p` preliminary) set small
-    /// and raised on a month label, as on a statistical release's header row
-    /// (label 8.97pt, letter 4.98pt, raised 3.81pt).
-    fn month_with_letter(month: &str, letter: &str) -> Vec<Span> {
-        let x1 = 100.0 + 4.485 * month.chars().count() as f64;
-        vec![sp(month, 100.0, 500.0, 8.97), sp(letter, x1, 503.81, 4.98), sp("103.4", 200.0, 500.0, 8.97)]
-    }
-
-    #[test]
-    fn raised_small_letter_after_a_label_is_a_mark() {
-        for (month, letter) in [("May", "r"), ("June", "r"), ("Sept.", "r"), ("Oct.", "p")] {
-            let glued = format!("{month}{letter}");
-            let out = mark_cell_footnotes(&[month_with_letter(month, letter)], vec![hit(vec![vec![glued.as_str(), "103.4"]])]);
-            assert_eq!(out[0].rows[0][0], format!("{month}$^{{{letter}}}$"), "{glued}");
-        }
-    }
-
-    #[test]
-    fn raised_small_letter_after_a_quarter_label_is_a_mark() {
-        let out = mark_cell_footnotes(&[month_with_letter("Q2", "r")], vec![hit(vec![vec!["Q2r", "103.4"]])]);
-        assert_eq!(out[0].rows[0][0], "Q2$^{r}$");
-        // A raised digit on a label ending in a digit stays an exponent.
-        let line = vec![sp("CO2", 100.0, 500.0, 8.0), sp("1", 112.0, 503.2, 6.0)];
-        let out = mark_cell_footnotes(&[line], vec![hit(vec![vec!["CO21", "5"]])]);
-        assert_eq!(out[0].rows[0][0], "CO21");
-    }
-
-    #[test]
-    fn raised_small_letter_in_a_header_cell_is_a_mark() {
-        let base = PlacedWord { text: "Aug.", x0: 100.0, x1: 117.9, y: 500.0, size: 8.97 };
-        let mark = PlacedWord { text: "r", x0: 117.9, x1: 119.6, y: 503.81, size: 4.98 };
-        assert!(is_raised_mark(&mark, &base));
-        let upper = PlacedWord { text: "R", ..mark };
-        assert!(!is_raised_mark(&upper, &base), "an upper-case letter is a word, not a mark");
-    }
-
-    #[test]
-    fn letter_on_the_baseline_or_a_raised_letter_group_is_not_a_mark() {
-        for line in [
-            // Same size, same baseline: part of the word.
-            vec![sp("Total", 100.0, 500.0, 8.0), sp("s", 120.0, 500.0, 8.0)],
-            // A raised group of letters (an abbreviation's superscript tail).
-            vec![sp("M", 100.0, 500.0, 8.0), sp("me", 104.0, 503.2, 5.0)],
-            // An ordinal suffix on a number.
-            vec![sp("1", 100.0, 500.0, 8.0), sp("st", 104.0, 503.2, 5.0)],
-            vec![sp("21", 100.0, 500.0, 8.0), sp("r", 108.0, 503.2, 5.0)],
-        ] {
-            let glued: String = line.iter().map(|s| s.text.as_str()).collect();
-            let out = mark_cell_footnotes(&[line], vec![hit(vec![vec![glued.as_str(), "5"]])]);
-            assert_eq!(out[0].rows[0][0], glued, "rewrote a non-marker");
-        }
-    }
-
-    #[test]
-    fn raised_digit_after_a_letter_abbreviation_is_a_footnote() {
-        let line = vec![sp("Sept.", 100.0, 500.0, 8.0), sp("2", 120.0, 503.2, 6.0)];
-        let out = mark_cell_footnotes(&[line], vec![hit(vec![vec!["Sept.2", "5"]])]);
-        assert_eq!(out[0].rows[0][0], "Sept.$^{2}$");
-        let line = vec![sp("2.", 100.0, 500.0, 8.0), sp("5", 108.0, 503.2, 6.0)];
-        let out = mark_cell_footnotes(&[line], vec![hit(vec![vec!["2.5", "5"]])]);
-        assert_eq!(out[0].rows[0][0], "2.5", "a decimal is not a marked abbreviation");
-    }
-}
+#[path = "footnote_marks_tests.rs"]
+mod tests;

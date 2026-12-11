@@ -225,7 +225,7 @@ fn render_region(ctx: &RegionCtx, lines: &mut Vec<Vec<Span>>, prose_column: bool
     // leaves its short-code header rows ("Q1", "2025") outside the generic
     // grid; rebuild that region from its own leader/column model.
     let hits = if detect_tables {
-        crate::layout::tables::apply_leader_table_model(&lines, hits)
+        crate::layout::tables::apply_leader_table_model_with_rules(&lines, hits, underline_segs)
     } else {
         hits
     };

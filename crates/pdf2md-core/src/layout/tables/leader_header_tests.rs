@@ -171,3 +171,147 @@ fn a_leader_long_or_wide_label_line_is_not_a_stub_line() {
         assert_eq!(rows, [2, 3], "{text:?} at {x}");
     }
 }
+
+/// Raised marks the line builder put on a visual line of their own above
+/// the column labels (`r` / `p` on `Q2`, `Aug`, set at the labels' size) are
+/// read with those labels: one header row, each mark glued to its label as
+/// the cell builders glue a mark on the label's own line, starting at the
+/// marks' line so they are not left above the table.
+#[test]
+fn a_mark_line_over_column_labels_joins_their_row() {
+    let label_y = DATA_Y + LINE_PITCH;
+    let labels = per_column(["Q2", "Aug"], label_y);
+    let rise = 0.6 * SIZE;
+    let marks = vec![span("r", labels[0].x + labels[0].advance, label_y + rise), span("p", labels[1].x + labels[1].advance, label_y + rise)];
+    let lines = vec![marks, labels, vec![span("Alpha", 40.0, DATA_Y), span("10.5", 210.0, DATA_Y), span("20.5", 270.0, DATA_Y)]];
+    let rows = leader_header_rows(&lines, 2, &cols());
+    assert_eq!(rows, [(0, vec![String::new(), "Q2r".to_string(), "Augp".to_string()])]);
+}
+
+/// Edges of four value columns, for spanner placement.
+const WIDE_COLS: [(f64, f64); 4] = [(200.0, 240.0), (260.0, 300.0), (320.0, 360.0), (380.0, 420.0)];
+/// A rule under a spanner label sits this far below its baseline.
+const SPANNER_RULE_DROP: f64 = 1.2;
+
+fn wide_cols() -> Vec<ValueColumn> {
+    WIDE_COLS.iter().map(|&(x0, x1)| ValueColumn { x0, x1 }).collect()
+}
+
+/// `text` centred over the span `x0..x1`.
+fn centred_over(text: &str, x0: f64, x1: f64, y: f64) -> Span {
+    span(text, 0.5 * (x0 + x1) - 0.5 * GLYPH_EM * SIZE * text.chars().count() as f64, y)
+}
+
+/// Spanner labels over some of the columns only ("2025" over the second
+/// column, "2026" over the last two; the first column has none), each over a
+/// rule, above a per-column row and a data row: the header rows read with
+/// `rules`.
+fn partial_spanners(rules: impl Fn(f64) -> Vec<(f64, f64, f64)>) -> Vec<Vec<String>> {
+    let top = DATA_Y + 2.0 * LINE_PITCH;
+    let spanners = vec![centred_over("2025", 260.0, 300.0, top), centred_over("2026", 320.0, 420.0, top)];
+    let columns: Vec<Span> = WIDE_COLS.iter().zip(["2024", "Q4", "Q1", "Q2"]).map(|(&(x0, _), t)| span(t, x0 + 4.0, DATA_Y + LINE_PITCH)).collect();
+    let data: Vec<Span> = std::iter::once(span("Alpha", 40.0, DATA_Y)).chain(WIDE_COLS.iter().map(|&(x0, _)| span("10.5", x0 + 10.0, DATA_Y))).collect();
+    let lines = vec![spanners, columns, data];
+    ruled_leader_header_rows(&lines, 2, &wide_cols(), &rules(top - SPANNER_RULE_DROP)).into_iter().map(|(_, r)| r).collect()
+}
+
+/// A spanner label set over a drawn rule spans the columns under that rule:
+/// it sits in the first of them, not in the first column of the table.
+#[test]
+fn a_spanner_over_a_rule_sits_at_the_first_column_under_the_rule() {
+    let rows = partial_spanners(|y| vec![(y, 260.0, 300.0), (y, 320.0, 420.0)]);
+    assert_eq!(rows[0], ["", "", "2025", "2026", ""]);
+    assert_eq!(rows[1], ["", "2024", "Q4", "Q1", "Q2"]);
+}
+
+/// Guard: one rule under both labels says nothing about either span; the
+/// labels are placed as without rules.
+#[test]
+fn a_rule_shared_by_spanner_labels_does_not_place_them() {
+    let shared = partial_spanners(|y| vec![(y, 250.0, 420.0)]);
+    assert_eq!(shared, partial_spanners(|_| Vec::new()));
+}
+
+/// Guard: the rules of a ruled grid row (one rule per cell, end to end) are
+/// cell borders, not the rules of the labels above them; the labels are
+/// placed as without rules.
+#[test]
+fn rules_broken_at_cell_edges_do_not_place_spanners() {
+    let top = DATA_Y + 2.0 * LINE_PITCH;
+    let labels = vec![centred_over("2025", 260.0, 360.0, top), centred_over("2026", 380.0, 420.0, top)];
+    let columns: Vec<Span> = WIDE_COLS.iter().zip(["2024", "Q4", "Q1", "Q2"]).map(|(&(x0, _), t)| span(t, x0 + 4.0, DATA_Y + LINE_PITCH)).collect();
+    let data: Vec<Span> = std::iter::once(span("Alpha", 40.0, DATA_Y)).chain(WIDE_COLS.iter().map(|&(x0, _)| span("10.5", x0 + 10.0, DATA_Y))).collect();
+    let lines = vec![labels, columns, data];
+    let y = top - SPANNER_RULE_DROP;
+    let grid_row = [(y, 195.0, 255.0), (y, 255.0, 365.0), (y, 365.0, 425.0)];
+    let ruled = ruled_leader_header_rows(&lines, 2, &wide_cols(), &grid_row);
+    assert_eq!(ruled, ruled_leader_header_rows(&lines, 2, &wide_cols(), &[]));
+}
+
+/// Guard: a rule shorter than the label over it (a cell border under part
+/// of a wide label) is not that label's rule.
+#[test]
+fn a_rule_under_part_of_a_label_does_not_place_it() {
+    let short = |y: f64| vec![(y, 276.0, 300.0), (y, 320.0, 420.0)];
+    assert_eq!(partial_spanners(short), partial_spanners(|_| Vec::new()));
+}
+
+/// Guard: a lone label over a rule across every column (the header's own
+/// rule under a band label) is placed as without rules.
+#[test]
+fn a_rule_across_every_column_does_not_place_a_lone_label() {
+    let top = DATA_Y + 2.0 * LINE_PITCH;
+    let band = vec![centred_over("Current prices", 300.0, 420.0, top)];
+    let columns: Vec<Span> = WIDE_COLS.iter().zip(["1", "2", "3", "4"]).map(|(&(x0, _), t)| span(t, x0 + 4.0, DATA_Y + LINE_PITCH)).collect();
+    let data: Vec<Span> = std::iter::once(span("Alpha", 40.0, DATA_Y)).chain(WIDE_COLS.iter().map(|&(x0, _)| span("10.5", x0 + 10.0, DATA_Y))).collect();
+    let lines = vec![band, columns, data];
+    let ruled = ruled_leader_header_rows(&lines, 2, &wide_cols(), &[(top - SPANNER_RULE_DROP, 190.0, 430.0)]);
+    assert_eq!(ruled, ruled_leader_header_rows(&lines, 2, &wide_cols(), &[]));
+}
+
+/// Guard: a rule above the labels' baseline (a rule over the header, or one
+/// struck through the labels) is not a rule under them.
+#[test]
+fn a_rule_above_the_labels_does_not_place_them() {
+    let above = |y: f64| vec![(y + 2.0 * SPANNER_RULE_DROP, 260.0, 300.0), (y + 2.0 * SPANNER_RULE_DROP, 320.0, 420.0)];
+    assert_eq!(partial_spanners(above), partial_spanners(|_| Vec::new()));
+}
+
+/// Guard: a rule more than an em below the labels (the rule under the
+/// column-label row, not under the spanners) is not their rule; they are
+/// placed as without rules.
+#[test]
+fn a_rule_far_below_the_labels_does_not_place_them() {
+    let below = |y: f64| vec![(y - 1.5 * SIZE, 260.0, 300.0), (y - 1.5 * SIZE, 320.0, 420.0)];
+    assert_eq!(partial_spanners(below), partial_spanners(|_| Vec::new()));
+}
+
+/// Guard: a mark raised on a word inside a header cell (`r` on `Q2` of
+/// `Q2 end`) does not belong at the cell's end; the mark line is not glued.
+#[test]
+fn a_mark_on_a_word_inside_a_cell_is_not_glued() {
+    let label_y = DATA_Y + LINE_PITCH;
+    let q2 = span("Q2", COLS[0].0 + 4.0, label_y);
+    let end = span("end", q2.x + q2.advance + 0.5 * SIZE, label_y);
+    let mark = span("r", q2.x + q2.advance, label_y + 0.6 * SIZE);
+    let row = [String::new(), "Q2 end".to_string(), String::new()];
+    assert_eq!(with_marks_glued(&[mark], &[q2, end], &row, &cols()), None);
+}
+
+/// Guard: a marked label-column line with no header line above it (a
+/// caption `Notes` with its raised note on a line of its own) is not a
+/// header row; the mark does not make it one.
+#[test]
+fn marks_over_a_stub_line_without_a_header_above_do_not_keep_it() {
+    let stub_y = DATA_Y + 2.0 * LINE_PITCH;
+    let stub = span("Notes", 40.0, stub_y);
+    let mark = span("3", stub.x + stub.advance, stub_y + 0.6 * SIZE);
+    let lines = vec![
+        vec![mark],
+        vec![stub],
+        per_column(["Oct.", "Sep."], DATA_Y + LINE_PITCH),
+        vec![span("Alpha", 40.0, DATA_Y), span("10.5", 210.0, DATA_Y), span("20.5", 270.0, DATA_Y)],
+    ];
+    let rows = leader_header_rows(&lines, 3, &cols());
+    assert_eq!(rows.iter().map(|(i, _)| *i).collect::<Vec<_>>(), [2]);
+}

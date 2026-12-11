@@ -31,7 +31,7 @@
 //! [`super::numbered_rows`].
 
 use super::header_rows::line_font_size;
-use super::leader_header::{header_line, leader_header_rows};
+use super::leader_header::{header_line, ruled_leader_header_rows};
 use super::leader_rows::{
     absorb_values, assign_values, is_mark_line, parse_leader_row, supported_columns, value_columns, values_left_of, LeaderRow, ValueColumn,
 };
@@ -247,6 +247,7 @@ fn segment_table(
     cols: &[ValueColumn],
     anchors: &Anchors,
     floor: Option<usize>,
+    rules: &[(f64, f64, f64)],
 ) -> Option<TableHit> {
     let is_section = |i: usize| kinds[i] == Some(RowKind::Section);
     while body.last().is_some_and(|(i, _)| is_section(*i)) {
@@ -255,7 +256,7 @@ fn segment_table(
     if body.iter().filter(|(i, _)| anchors.lines.contains(i)).count() < anchors.min_rows {
         return None;
     }
-    let mut header = leader_header_rows(lines, body[0].0, cols);
+    let mut header = ruled_leader_header_rows(lines, body[0].0, cols, rules);
     // The header never climbs into the segment rebuilt just above (`floor`):
     // a band label's header lookup would otherwise claim that table's last row.
     header.retain(|(i, _)| floor.map_or(true, |f| *i > f));
@@ -319,8 +320,15 @@ fn reclassify_label_lines(
 }
 
 /// The tables rebuilt from one candidate run, and whether they are dense
-/// tables without leaders.
-fn run_tables(lines: &[Vec<Span>], rows: &[Option<LeaderRow>], kinds: &[Option<RowKind>], run: &[usize]) -> (Vec<TableHit>, bool) {
+/// tables without leaders. `rules` are the page's horizontal rules (group
+/// labels in the header are placed by those drawn under them).
+fn run_tables(
+    lines: &[Vec<Span>],
+    rows: &[Option<LeaderRow>],
+    kinds: &[Option<RowKind>],
+    run: &[usize],
+    rules: &[(f64, f64, f64)],
+) -> (Vec<TableHit>, bool) {
     let anchors = run_anchors(rows, kinds, run);
     let Some(cols) = run_columns(rows, &anchors) else { return (Vec::new(), false) };
     let (rows, kinds) = reclassify_label_lines(rows, kinds, run, &cols);
@@ -328,7 +336,7 @@ fn run_tables(lines: &[Vec<Span>], rows: &[Option<LeaderRow>], kinds: &[Option<R
     let mut tables: Vec<TableHit> = Vec::new();
     for seg in body_segments(lines, &rows, &kinds, run, &cols, gutter, anchors.dense) {
         let floor = tables.last().map(|t| t.end);
-        tables.extend(segment_table(lines, &rows, &kinds, seg, &cols, &anchors, floor));
+        tables.extend(segment_table(lines, &rows, &kinds, seg, &cols, &anchors, floor, rules));
     }
     (tables, anchors.dense)
 }
@@ -362,6 +370,12 @@ fn joins_side_by_side(tables: &[TableHit], hits: &[TableHit]) -> bool {
 /// Rebuild every dot-leader statistical table on the page and drop the
 /// generic hits overlapping it. Pages without one are returned unchanged.
 pub fn apply_leader_table_model(lines: &[Vec<Span>], hits: Vec<TableHit>) -> Vec<TableHit> {
+    apply_leader_table_model_with_rules(lines, hits, &[])
+}
+
+/// [`apply_leader_table_model`], with the page's horizontal `rules` `(y, x0,
+/// x1)`: a header group label set over a rule spans the columns under it.
+pub fn apply_leader_table_model_with_rules(lines: &[Vec<Span>], hits: Vec<TableHit>, rules: &[(f64, f64, f64)]) -> Vec<TableHit> {
     let lines = &rejoin_split_rows(lines);
     let rows: Vec<Option<LeaderRow>> = lines.iter().map(|l| parse_leader_row(l)).collect();
     let kinds: Vec<Option<RowKind>> = rows.iter().map(|r| r.as_ref().and_then(row_kind)).collect();
@@ -374,7 +388,7 @@ pub fn apply_leader_table_model(lines: &[Vec<Span>], hits: Vec<TableHit>) -> Vec
     // rebuilt just above it would claim that table's rows twice.
     let mut tables: Vec<TableHit> = Vec::new();
     for run in candidate_runs(lines, &kinds) {
-        let (rebuilt, dense) = run_tables(lines, &rows, &kinds, &run);
+        let (rebuilt, dense) = run_tables(lines, &rows, &kinds, &run, rules);
         if dense && (!covers_hits(&rebuilt, &hits, &kinds) || joins_side_by_side(&rebuilt, &hits)) {
             continue;
         }
