@@ -221,3 +221,5 @@ mod regression_tests_sideways_rules;
 mod regression_tests_open_ruled;
 #[cfg(test)]
 mod regression_tests_footnoted_years;
+#[cfg(test)]
+mod regression_tests_footnoted_year_marks;

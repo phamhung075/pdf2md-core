@@ -13,6 +13,8 @@
 //! marker is recognised on the visual line and its glued token in the cell is
 //! rewritten.
 
+use std::collections::HashSet;
+
 use super::rulers::TableHit;
 use crate::layout::glyph_stream::Span;
 use crate::layout::latex_math::LatexExpr;
@@ -31,6 +33,15 @@ const MAX_RISE_EM: f64 = 0.8;
 const MAX_ABUT_GAP_EM: f64 = 0.3;
 /// Non-digit footnote symbols.
 const MARK_SYMBOLS: [char; 6] = ['*', '†', '‡', '§', '¶', '#'];
+/// A stub year may carry a footnote marker (a series break noted on the year):
+/// four digits within this range. Any other number before a raised digit
+/// keeps the glued reading (an exponent or a value, not a note).
+const MARKED_YEARS: std::ops::RangeInclusive<u32> = 1800..=2099;
+const YEAR_DIGITS: usize = 4;
+
+fn is_year(word: &str) -> bool {
+    word.len() == YEAR_DIGITS && word.parse().is_ok_and(|y: u32| MARKED_YEARS.contains(&y))
+}
 
 fn is_mark_text(t: &str) -> bool {
     let n = t.chars().count();
@@ -82,7 +93,8 @@ fn gap(prev: &Span, next: &Span) -> f64 {
 
 /// The word a marker at `line[i]` annotates: the abutting run of non-blank
 /// text before it, back to the previous word space. `None` when the run
-/// before it is not a label (it ends in a digit: an exponent, not a note).
+/// before it is not a label (it ends in a digit: an exponent, not a note),
+/// unless the run is a year (see [`MARKED_YEARS`]).
 fn base_word(line: &[Span], i: usize, label_size: f64) -> Option<String> {
     let mut word = String::new();
     let mut j = i;
@@ -103,7 +115,7 @@ fn base_word(line: &[Span], i: usize, label_size: f64) -> Option<String> {
         j -= 1;
     }
     let last = word.chars().last()?;
-    (last.is_alphabetic() || last == ')').then_some(word)
+    (last.is_alphabetic() || last == ')' || is_year(&word)).then_some(word)
 }
 
 /// `(glued, rendered)` for every footnote marker on `line`: the token the cell
@@ -136,17 +148,38 @@ fn boundary_after(cell: &str, at: usize) -> bool {
     cell[at..].chars().next().is_none_or(|c| c.is_whitespace() || c == CELL_LINE_BREAK_PENDING || c == '<')
 }
 
-/// Rewrite the first whole-token occurrence of `glued` in any cell.
-fn rewrite(rows: &mut [Vec<String>], glued: &str, rendered: &str) {
-    for cell in rows.iter_mut().flatten() {
-        let found = cell
-            .match_indices(glued)
-            .map(|(at, _)| at)
-            .find(|&at| boundary_before(cell, at) && boundary_after(cell, at + glued.len()));
-        if let Some(at) = found {
-            cell.replace_range(at..at + glued.len(), rendered);
-            return;
+/// Byte offset of the first whole-token occurrence of `glued` in `cell`.
+fn token_at(cell: &str, glued: &str) -> Option<usize> {
+    cell.match_indices(glued)
+        .map(|(at, _)| at)
+        .find(|&at| boundary_before(cell, at) && boundary_after(cell, at + glued.len()))
+}
+
+/// How many cells of `row` other than `skip` read as words of the marker's
+/// visual line: the evidence that `row` is the line's row.
+fn row_agreement(row: &[String], skip: usize, line_words: &HashSet<&str>) -> usize {
+    let on_line = |c: &String| c.split_whitespace().all(|w| line_words.contains(w));
+    row.iter().enumerate().filter(|&(k, c)| k != skip && !c.trim().is_empty() && on_line(c)).count()
+}
+
+/// Rewrite one whole-token occurrence of `glued`: the one in the row whose
+/// other cells best agree with the marker's `line` (first such row on a
+/// tie). A glued year (`19999`) can equal a value cell elsewhere in the
+/// table; the row's other cells tell the stub apart.
+fn rewrite(rows: &mut [Vec<String>], glued: &str, rendered: &str, line: &[Span]) {
+    let line_words: HashSet<&str> = line.iter().flat_map(|s| s.text.split_whitespace()).collect();
+    let mut best: Option<(usize, usize, usize, usize)> = None;
+    for (r, row) in rows.iter().enumerate() {
+        for (k, cell) in row.iter().enumerate() {
+            let Some(at) = token_at(cell, glued) else { continue };
+            let score = row_agreement(row, k, &line_words);
+            if best.is_none_or(|(b, ..)| score > b) {
+                best = Some((score, r, k, at));
+            }
         }
+    }
+    if let Some((_, r, k, at)) = best {
+        rows[r][k].replace_range(at..at + glued.len(), rendered);
     }
 }
 
@@ -156,7 +189,7 @@ pub fn mark_cell_footnotes(lines: &[Vec<Span>], mut hits: Vec<TableHit>) -> Vec<
         let end = hit.end.min(lines.len().saturating_sub(1));
         for line in lines.iter().take(end + 1).skip(hit.start) {
             for (glued, rendered) in line_marks(line) {
-                rewrite(&mut hit.rows, &glued, &rendered);
+                rewrite(&mut hit.rows, &glued, &rendered, line);
             }
         }
     }
@@ -197,6 +230,41 @@ mod tests {
         let line = vec![sp("Placeholder loan", 100.0, 500.0, 8.0), sp("s", 164.0, 500.0, 8.0), sp("1", 168.0, 503.2, 6.0), sp("1,392", 300.0, 500.0, 8.0)];
         let out = mark_cell_footnotes(&[line], vec![hit(vec![vec!["Placeholder loans1", "1,392"]])]);
         assert_eq!(out[0].rows[0], vec!["Placeholder loans$^{1}$", "1,392"]);
+    }
+
+    #[test]
+    fn raised_digits_after_a_year_are_a_footnote() {
+        let line = vec![sp("1995", 100.0, 500.0, 7.0), sp("10", 114.2, 502.6, 4.5), sp("16,240", 300.0, 500.0, 7.0)];
+        let out = mark_cell_footnotes(&[line], vec![hit(vec![vec!["199510", "16,240"]])]);
+        assert_eq!(out[0].rows[0], vec!["1995$^{10}$", "16,240"]);
+    }
+
+    #[test]
+    fn marker_picks_the_row_its_line_reads_not_empty_cells() {
+        let line = vec![sp("1999", 100.0, 500.0, 7.0), sp("9", 114.0, 502.6, 4.5), sp("1,000", 200.0, 500.0, 7.0), sp("4.5", 250.0, 500.0, 7.0)];
+        let rows = vec![vec!["2021", "19999", "", "", ""], vec!["19999", "1,000", "4.5"]];
+        let out = mark_cell_footnotes(&[line], vec![hit(rows)]);
+        assert_eq!(out[0].rows[0][1], "19999");
+        assert_eq!(out[0].rows[1][0], "1999$^{9}$");
+    }
+
+    #[test]
+    fn marker_without_row_evidence_rewrites_the_first_occurrence() {
+        let line = vec![sp("Placeholder loan", 100.0, 500.0, 8.0), sp("s", 164.0, 500.0, 8.0), sp("1", 168.0, 503.2, 6.0)];
+        let out = mark_cell_footnotes(&[line], vec![hit(vec![vec!["Placeholder loans1", "5"], vec!["Placeholder loans1", "6"]])]);
+        assert_eq!(out[0].rows[0][0], "Placeholder loans$^{1}$");
+        assert_eq!(out[0].rows[1][0], "Placeholder loans1");
+    }
+
+    #[test]
+    fn raised_digit_after_a_non_year_number_is_not_a_footnote() {
+        for base in ["1234", "2,500", "1799", "2100", "19950", "01995"] {
+            let x1 = 100.0 + 3.5 * base.len() as f64;
+            let line = vec![sp(base, 100.0, 500.0, 7.0), sp("2", x1, 502.6, 4.5)];
+            let glued = format!("{base}2");
+            let out = mark_cell_footnotes(&[line], vec![hit(vec![vec![glued.as_str(), "5"]])]);
+            assert_eq!(out[0].rows[0][0], glued, "rewrote {base}");
+        }
     }
 
     #[test]

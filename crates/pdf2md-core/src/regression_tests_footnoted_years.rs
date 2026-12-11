@@ -40,7 +40,7 @@ fn width(s: &str, size: f64) -> f64 {
     s.bytes().map(|b| crate::glyph_data::HELVETICA_WIDTHS[b as usize]).sum::<f64>() * size / 1000.0
 }
 
-fn footnoted_years_page() -> Page {
+pub(super) fn footnoted_years_page() -> Page {
     let mut p = Page::default();
     p.text(false, 10.0, STUB_X, 700.0, "Table A-9. Placeholder Measures of Sample Dispersion: 1991 to 1999");
     let top = 660.0;
