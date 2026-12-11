@@ -11,6 +11,8 @@
 //! so captions are compared by the identifier after "Table" ("4", "3c",
 //! "a-4"), never by their full text.
 
+use super::continuation::is_cue_word;
+
 /// The word a table caption opens with.
 const CAPTION_WORD: &str = "table";
 /// Words that may qualify the caption word ("Appendix Table A.").
@@ -19,8 +21,15 @@ const CAPTION_QUALIFIERS: [&str; 4] = ["appendix", "annex", "supplementary", "su
 const ID_TRAILING_PUNCT: [char; 4] = ['.', ':', ',', ';'];
 /// Dashes that glue a continuation marker to the identifier ("4—Continued").
 const ID_DASHES: [char; 2] = ['\u{2014}', '\u{2013}'];
-/// Words marking a caption as a continuation of the same table.
-const CONTINUED_WORDS: [&str; 3] = ["(continued)", "continued", "(cont.)"];
+/// The one continuation cue that marks a caption unbracketed ("Table 4
+/// continued"); any other cue word marks it only in brackets ("Table 4
+/// (Concluded)"), since an unbracketed verb reads as prose ("Table 4
+/// continues ...").
+const BARE_CONTINUED: &str = "continued";
+/// Brackets around a continuation cue after the identifier, and the
+/// abbreviation point inside them ("(cont.)").
+const CUE_BRACKETS: (char, char) = ('(', ')');
+const ABBREVIATION_POINT: char = '.';
 /// Markdown emphasis and heading characters around a caption line.
 const MARKUP: [char; 4] = ['#', '*', '_', ' '];
 
@@ -55,8 +64,16 @@ pub(crate) fn caption_id(line: &str) -> Option<String> {
     }
     let punctuated = id.len() < token.len() || dashed;
     let next = words.next();
-    let marked = next.is_none_or(|w| CONTINUED_WORDS.contains(&w));
+    let marked = next.is_none_or(is_continuation_marker);
     (styled || punctuated || marked).then(|| id.to_string())
+}
+
+/// Whether the word after a caption's identifier marks a continuation: the
+/// bare word [`BARE_CONTINUED`], or any cue of the shared list (see
+/// [`super::continuation`]) in brackets, abbreviated or not ("(cont.)").
+fn is_continuation_marker(word: &str) -> bool {
+    let bracketed = word.strip_prefix(CUE_BRACKETS.0).and_then(|w| w.strip_suffix(CUE_BRACKETS.1));
+    word == BARE_CONTINUED || bracketed.is_some_and(|w| is_cue_word(w.trim_end_matches(ABBREVIATION_POINT)))
 }
 
 /// The last table caption identifier among `lines`.
@@ -69,4 +86,10 @@ pub(super) fn last_caption(lines: &[String]) -> Option<String> {
 /// separates them.
 pub(super) fn captions_differ(open: Option<&String>, next: Option<&String>) -> bool {
     matches!((open, next), (Some(a), Some(b)) if a != b)
+}
+
+/// Whether two tables' captions name the same table: both carry a caption
+/// and the identifiers are equal.
+pub(super) fn captions_same(open: Option<&String>, next: Option<&String>) -> bool {
+    matches!((open, next), (Some(a), Some(b)) if a == b)
 }

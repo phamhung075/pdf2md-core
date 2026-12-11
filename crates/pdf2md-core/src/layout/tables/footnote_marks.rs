@@ -40,6 +40,10 @@ const MIN_FULL_SIZE_RISE_EM: f64 = 0.2;
 /// separator, at most [`MAX_MARK_LIST_CHARS`] characters in all.
 const MARK_LIST_SEPARATOR: char = ',';
 const MAX_MARK_LIST_CHARS: usize = 5;
+/// A note list may also be set as separate raised runs (`15 `, `, `, `16`):
+/// every run after the first sits on the first mark's baseline and at its
+/// size, within this many em of the label's font.
+const MAX_LIST_RUN_OFFSET_EM: f64 = 0.1;
 /// A marker and the glyph run before it are at most this far apart (em of the
 /// label's font): the marker abuts the word it annotates.
 const MAX_ABUT_GAP_EM: f64 = 0.3;
@@ -74,6 +78,48 @@ fn is_mark_list(t: &str) -> bool {
     t.chars().count() <= MAX_MARK_LIST_CHARS
         && parts.len() >= 2
         && parts.iter().all(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit()))
+}
+
+/// `t` trimmed, with the spaces around its list separators dropped
+/// (`15, 16` -> `15,16`): a note list is rendered compact whatever the
+/// spacing it was set with.
+fn compact_mark(t: &str) -> String {
+    t.split(MARK_LIST_SEPARATOR).map(str::trim).collect::<Vec<&str>>().join(&MARK_LIST_SEPARATOR.to_string())
+}
+
+/// The note list a mark at `line[i]` opens when more raised runs follow it as
+/// separate runs (`15 `, `, `, `16`): each separator and note number abuts
+/// the run before it and sits at the mark's own baseline and size (see
+/// [`MAX_LIST_RUN_OFFSET_EM`]), and the whole stays a list of notes (see
+/// [`is_mark_list`]). Returns the compact mark text, `mark` itself when no
+/// list run follows, and `None` when the runs list more notes than a mark
+/// list holds: no prefix of such a list is read as the mark.
+fn with_list_runs(line: &[Span], i: usize, mark: String, label_size: f64) -> Option<String> {
+    let first = &line[i];
+    let tol = MAX_LIST_RUN_OFFSET_EM * label_size;
+    let on_mark = |s: &Span| (s.y - first.y).abs() <= tol && (s.size - first.size).abs() <= tol;
+    let abuts = |prev: &Span, next: &Span| gap(prev, next) <= MAX_ABUT_GAP_EM * label_size;
+    let mut text = mark;
+    let mut j = i + 1;
+    while let (Some(sep), Some(num)) = (line.get(j), line.get(j + 1)) {
+        let digits = num.text.trim();
+        let listed = sep.text.trim() == MARK_LIST_SEPARATOR.to_string()
+            && !digits.is_empty()
+            && digits.chars().all(|c| c.is_ascii_digit())
+            && on_mark(sep)
+            && on_mark(num)
+            && abuts(&line[j - 1], sep)
+            && abuts(sep, num);
+        if !listed {
+            break;
+        }
+        text = format!("{text}{MARK_LIST_SEPARATOR}{digits}");
+        if !is_mark_list(&text) {
+            return None;
+        }
+        j += 2;
+    }
+    Some(text)
 }
 
 /// Is a run of `mark_size` whose baseline sits `rise` above a label of
@@ -186,14 +232,15 @@ fn base_word(line: &[Span], i: usize, label_size: f64) -> Option<String> {
 fn line_marks(line: &[Span]) -> Vec<(String, String)> {
     let mut out = Vec::new();
     for (i, s) in line.iter().enumerate().skip(1) {
-        let mark = s.text.trim();
+        let mark = compact_mark(&s.text);
         let label = &line[i - 1];
         let label_size = label.size.max(0.1);
-        if !is_mark_text(mark) || !raised_as_mark(s.size, label_size, s.y - label.y) {
+        if !is_mark_text(&mark) || !raised_as_mark(s.size, label_size, s.y - label.y) {
             continue;
         }
         let Some(word) = base_word(line, i, label_size) else { continue };
-        let script = LatexExpr::superscript(LatexExpr::text(""), LatexExpr::text(mark)).render_inline();
+        let Some(mark) = with_list_runs(line, i, mark, label_size) else { continue };
+        let script = LatexExpr::superscript(LatexExpr::text(""), LatexExpr::text(&mark)).render_inline();
         out.push((format!("{word}{mark}"), format!("{word}{script}")));
     }
     out
@@ -209,11 +256,28 @@ fn boundary_after(cell: &str, at: usize) -> bool {
     cell[at..].chars().next().is_none_or(|c| c.is_whitespace() || c == CELL_LINE_BREAK_PENDING || c == '<')
 }
 
-/// Byte offset of the first whole-token occurrence of `glued` in `cell`.
-fn token_at(cell: &str, glued: &str) -> Option<usize> {
-    cell.match_indices(glued)
-        .map(|(at, _)| at)
-        .find(|&at| boundary_before(cell, at) && boundary_after(cell, at + glued.len()))
+/// End (byte offset) of `glued` read in `cell` from byte `at`, where the
+/// cell may have kept spaces around a list separator (`loans15 , 16` for
+/// `loans15,16`).
+fn spaced_match_end(cell: &str, at: usize, glued: &str) -> Option<usize> {
+    let mut rest = &cell[at..];
+    for (k, part) in glued.split(MARK_LIST_SEPARATOR).enumerate() {
+        if k > 0 {
+            rest = rest.trim_start_matches(' ').strip_prefix(MARK_LIST_SEPARATOR)?.trim_start_matches(' ');
+        }
+        rest = rest.strip_prefix(part)?;
+    }
+    Some(cell.len() - rest.len())
+}
+
+/// Byte range of the first whole-token occurrence of `glued` in `cell` (see
+/// [`spaced_match_end`] for the spacing a list may keep).
+fn token_at(cell: &str, glued: &str) -> Option<(usize, usize)> {
+    let head = glued.split(MARK_LIST_SEPARATOR).next().unwrap_or(glued);
+    cell.match_indices(head).map(|(at, _)| at).filter(|&at| boundary_before(cell, at)).find_map(|at| {
+        let end = spaced_match_end(cell, at, glued)?;
+        boundary_after(cell, end).then_some((at, end))
+    })
 }
 
 /// How many cells of `row` other than `skip` read as words of the marker's
@@ -229,18 +293,18 @@ fn row_agreement(row: &[String], skip: usize, line_words: &HashSet<&str>) -> usi
 /// table; the row's other cells tell the stub apart.
 fn rewrite(rows: &mut [Vec<String>], glued: &str, rendered: &str, line: &[Span]) {
     let line_words: HashSet<&str> = line.iter().flat_map(|s| s.text.split_whitespace()).collect();
-    let mut best: Option<(usize, usize, usize, usize)> = None;
+    let mut best: Option<(usize, usize, usize, (usize, usize))> = None;
     for (r, row) in rows.iter().enumerate() {
         for (k, cell) in row.iter().enumerate() {
-            let Some(at) = token_at(cell, glued) else { continue };
+            let Some(span) = token_at(cell, glued) else { continue };
             let score = row_agreement(row, k, &line_words);
             if best.is_none_or(|(b, ..)| score > b) {
-                best = Some((score, r, k, at));
+                best = Some((score, r, k, span));
             }
         }
     }
-    if let Some((_, r, k, at)) = best {
-        rows[r][k].replace_range(at..at + glued.len(), rendered);
+    if let Some((_, r, k, (at, end))) = best {
+        rows[r][k].replace_range(at..end, rendered);
     }
 }
 

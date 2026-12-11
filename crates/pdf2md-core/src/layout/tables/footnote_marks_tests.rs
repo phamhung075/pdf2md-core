@@ -271,3 +271,84 @@ fn marks_after_blank_runs_on_their_own_line_are_footnotes() {
     let out = mark_cell_footnotes(&lines, vec![lines_hit(rows, 2)]);
     assert_eq!(out[0].rows[0], vec!["", "2025", "Q2$^{r}$", "Aug$^{r}$", "Oct$^{p}$"]);
 }
+
+/// Small marks of a release's spaced note list (H.8 "loans^15, 16"): the
+/// label, then `parts` each at `(text, rise)`, abutting left to right.
+fn label_with_spaced_list(label: &str, parts: &[(&str, f64)]) -> Vec<Span> {
+    let mut x = 26.0 + 0.5 * FULL_SIZE * label.chars().count() as f64;
+    let mut line = vec![sp(label, 26.0, 500.0, FULL_SIZE)];
+    for (text, rise) in parts {
+        let s = sp(text, x, 500.0 + rise, 6.0);
+        x += s.advance;
+        line.push(s);
+    }
+    line.push(sp("289.6", 300.0, 500.0, FULL_SIZE));
+    line
+}
+
+/// A note list set as separate raised runs with spaced separators ("15 ",
+/// ", ", "16"), all at the same mark size and rise, is one mark, rendered as
+/// the engine's compact list (`$^{15,16}$`) whatever spacing the cell kept.
+#[test]
+fn raised_spaced_mark_list_runs_are_one_footnote() {
+    for (parts, cell) in [
+        (vec![("15 ", 3.2), (", ", 3.2), ("16", 3.2)], "All other consumer loans15 , 16"),
+        (vec![("15", 3.2), (", ", 3.2), ("16", 3.2)], "All other consumer loans15, 16"),
+        (vec![("15, 16", 3.2)], "All other consumer loans15, 16"),
+    ] {
+        let line = label_with_spaced_list("All other consumer loans", &parts);
+        let out = mark_cell_footnotes(&[line], vec![hit(vec![vec![cell, "289.6"]])]);
+        assert_eq!(out[0].rows[0][0], "All other consumer loans$^{15,16}$", "{parts:?}");
+    }
+}
+
+/// Guard: a list part off the mark's geometry (a number on the label's
+/// baseline, or a run set larger than the mark) is not part of the note list:
+/// the number after the separator stays out of the mark.
+#[test]
+fn a_list_part_off_the_mark_geometry_is_not_a_footnote() {
+    for parts in [
+        vec![("15", 3.2), (", ", 0.0), ("16", 0.0)],
+        vec![("15", 3.2), (", ", 3.2), ("16", 0.0)],
+    ] {
+        let line = label_with_spaced_list("All other consumer loans", &parts);
+        let out = mark_cell_footnotes(&[line], vec![hit(vec![vec!["All other consumer loans15, 16", "289.6"]])]);
+        assert_not_listed(&out[0].rows[0][0]);
+    }
+    let mut line = label_with_spaced_list("All other consumer loans", &[("15", 3.2), (", ", 3.2)]);
+    let big = sp("16", line[2].x + line[2].advance, 503.2, FULL_SIZE);
+    line.insert(3, big);
+    let out = mark_cell_footnotes(&[line], vec![hit(vec![vec!["All other consumer loans15, 16", "289.6"]])]);
+    assert_not_listed(&out[0].rows[0][0]);
+}
+
+fn assert_not_listed(cell: &str) {
+    assert!(!cell.contains("16}$") && cell.ends_with(", 16"), "{cell}");
+}
+
+/// Guard: a separator or note number set well right of the run before it
+/// (not abutting) is another token, not part of the mark's note list.
+#[test]
+fn a_list_part_not_abutting_the_run_before_it_is_not_a_footnote() {
+    for gap_at in [2, 3] {
+        let mut line = label_with_spaced_list("All other consumer loans", &[("15", 3.2), (", ", 3.2), ("16", 3.2)]);
+        for s in line[gap_at..4].iter_mut() {
+            s.x += 2.0 * FULL_SIZE;
+        }
+        let out = mark_cell_footnotes(&[line], vec![hit(vec![vec!["All other consumer loans15, 16", "289.6"]])]);
+        assert_not_listed(&out[0].rows[0][0]);
+    }
+}
+
+/// Guard: raised runs listing more notes than a mark list holds (see
+/// `MAX_MARK_LIST_CHARS`: "15, 16, 17") are not a note list, nor is any
+/// prefix of them: the cell is left as built.
+#[test]
+fn a_raised_run_list_longer_than_a_mark_list_is_not_a_footnote() {
+    let parts = [("15 ", 3.2), (", ", 3.2), ("16 ", 3.2), (", ", 3.2), ("17", 3.2)];
+    for cell in ["All other consumer loans15, 16, 17", "All other consumer loans15 , 16 , 17"] {
+        let line = label_with_spaced_list("All other consumer loans", &parts);
+        let out = mark_cell_footnotes(&[line], vec![hit(vec![vec![cell, "289.6"]])]);
+        assert_eq!(out[0].rows[0][0], cell);
+    }
+}

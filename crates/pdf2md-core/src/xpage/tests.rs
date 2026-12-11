@@ -385,3 +385,23 @@ fn a_continuation_repeating_a_longer_header_is_not_merged() {
     assert_eq!(count_table_headers(&md, "| | 2022 | 2023 |"), 2, "{md}");
     assert!(md.contains(&format!("{head}| a2 | 3 | 4 |")), "page 2 table whole:\n{md}");
 }
+
+/// A plain caption line followed by any parenthesised continuation cue of
+/// the shared cue list ("(Concluded)", "(suite)", "(continuación)") is a
+/// caption; a sentence whose verb is a cue word ("Table 3 continues ...")
+/// is not.
+#[test]
+fn caption_identifiers_read_every_parenthesised_continuation_cue() {
+    for (line, id) in [
+        ("Table 7 (Concluded)", Some("7")),
+        ("Table 7 (suite)", Some("7")),
+        ("Table 7 (continuación)", Some("7")),
+        ("Table 7 (Fortsetzung)", Some("7")),
+        ("Table 7 (cont.)", Some("7")),
+        ("Table 7 continued", Some("7")),
+        ("Table 7 continues the series.", None),
+        ("Table 7 (in dollars) shows the balance.", None),
+    ] {
+        assert_eq!(caption::caption_id(line).as_deref(), id, "{line}");
+    }
+}

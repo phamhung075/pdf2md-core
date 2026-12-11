@@ -18,9 +18,12 @@
 //! touched; only the emitted document text is rejoined.
 
 mod caption;
+mod continuation;
+mod title_block;
 
-use caption::{captions_differ, last_caption};
+use caption::{captions_differ, captions_same, last_caption};
 pub(crate) use caption::caption_id;
+use title_block::{parallel_title, title_block};
 
 /// One GFM table inside a page chunk.
 struct TableSpan {
@@ -53,6 +56,9 @@ struct OpenTable {
     /// Identifier of the caption ("3a") printed above the open table on its
     /// page, if any.
     caption: Option<String>,
+    /// Title block printed right above the open table on its page (see
+    /// [`title_block`]); empty when none.
+    title: Vec<String>,
 }
 
 /// Join same-header tables across page boundaries into one table.
@@ -84,6 +90,9 @@ pub(crate) fn merge_continuation_tables(page_md: &mut [(u32, String)]) {
         // table than the open one's caption starts a new table, whatever its
         // header (see [`caption`]).
         let next_caption = last_caption(&pages[p][..first.start]);
+        // A title block of its own above the next page's first table, parallel
+        // to the open table's (see [`title_block`]), likewise starts a new table.
+        let next_title = title_block(&pages[p][..first.start]);
         // A continuation that repeats more header rows than the stitch drops
         // (a census appendix table's six stacked column-head lines) stays its
         // own table: appended, the rest of its header would read as body rows
@@ -93,6 +102,7 @@ pub(crate) fn merge_continuation_tables(page_md: &mut [(u32, String)]) {
                 if first.end >= first.start + TABLE_PREFIX_LINES
                     && headers_equal(&op.header, &pages[p][first.start])
                     && !captions_differ(op.caption.as_ref(), next_caption.as_ref())
+                    && !(parallel_title(&op.title, &next_title) && !captions_same(op.caption.as_ref(), next_caption.as_ref()))
                     && repeated_header_rows(&op.extra_header, &pages[p][first.start + TABLE_PREFIX_LINES..=first.end])
                         <= MAX_EXTRA_HEADER_ROWS =>
             {
@@ -161,6 +171,7 @@ fn last_open_table(p: usize, lines: &[String], tables: &[TableSpan]) -> Option<O
         last_row: last.end,
         extra_header,
         caption: last_caption(&lines[from..last.start]),
+        title: title_block(&lines[from..last.start]),
     })
 }
 
@@ -284,3 +295,6 @@ fn starts_html_br(rest: &[u8]) -> bool {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod title_block_tests;
