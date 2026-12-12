@@ -39,6 +39,7 @@ pub use header_band::attach_rule_framed_header_bands;
 pub use header_grid::apply_header_grid_model;
 pub use key_value::append_key_value_boxes;
 pub use leader_table::{apply_leader_table_model, apply_leader_table_model_with_rules};
+pub(crate) use leader_rows::{is_dot, leader_run};
 pub use ledger::{apply_ledger_model, apply_ledger_model_with_rules};
 pub use ruled_frame::{apply_ruled_frame_model, apply_ruled_frame_model_with_rules};
 pub use rule_bands::apply_rule_band_model;

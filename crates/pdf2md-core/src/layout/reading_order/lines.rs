@@ -59,11 +59,12 @@ const AMOUNT_CURRENCY_CODES: [&str; 13] = [
 /// * size` and `gap > min_gap`. `left` is the run accumulated before the gap and
 /// `right` the spans that would begin the next segment.
 ///
-/// One exception keeps a label and its lone right-aligned monetary value on one
-/// line (see [`keeps_right_aligned_amount`]). `page_width` is `None` wherever no
-/// page geometry is available — the column-detection callers of
-/// `split_line_segments` — which disables the exception and preserves their
-/// previous behaviour exactly.
+/// Two exceptions keep a label and its lone right-aligned monetary value (see
+/// [`keeps_right_aligned_amount`]), and a TOC entry's leader and its page
+/// number (see [`keeps_leader_page_number`]), on one line. `page_width` is
+/// `None` wherever no page geometry is available — the column-detection
+/// callers of `split_line_segments` — which disables both exceptions and
+/// preserves their previous behaviour exactly.
 pub(crate) fn wide_gap_breaks(
     gap: f64,
     size: f64,
@@ -76,7 +77,7 @@ pub(crate) fn wide_gap_breaks(
         return false;
     }
     if let Some(width) = page_width {
-        if keeps_right_aligned_amount(left, right, width) {
+        if keeps_leader_page_number(left, right) || keeps_right_aligned_amount(left, right, width) {
             return false;
         }
     }

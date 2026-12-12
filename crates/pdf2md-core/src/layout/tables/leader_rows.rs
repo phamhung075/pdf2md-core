@@ -131,14 +131,14 @@ impl ValueColumn {
     }
 }
 
-fn is_dot(c: char) -> bool {
+pub(crate) fn is_dot(c: char) -> bool {
     matches!(c, '.' | '\u{b7}' | '\u{2026}' | '\u{2219}')
 }
 
 /// Byte range of the first dot leader in `text`: a run of dots (spaces
 /// between them allowed) holding at least [`MIN_LEADER_DOTS`] dots. A decimal
 /// point or an abbreviation's period never qualifies.
-pub(super) fn leader_run(text: &str) -> Option<(usize, usize)> {
+pub(crate) fn leader_run(text: &str) -> Option<(usize, usize)> {
     let mut run: Option<(usize, usize, usize)> = None; // (start, end, dots)
     for (i, c) in text.char_indices() {
         if is_dot(c) {

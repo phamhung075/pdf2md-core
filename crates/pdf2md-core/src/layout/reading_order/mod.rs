@@ -33,6 +33,8 @@ use zones::*;
 mod zones_extend;
 mod lines;
 pub use lines::*;
+mod leader_page_number;
+pub(crate) use leader_page_number::{is_leader_entry_text, keeps_leader_page_number};
 mod band_render;
 pub(crate) use band_render::*;
 mod page_numbers;

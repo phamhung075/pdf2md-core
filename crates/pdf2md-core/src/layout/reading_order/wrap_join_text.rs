@@ -8,6 +8,7 @@
 //! figure title over its note), and the boundaries the paragraph reflow owns
 //! (a trailing hyphen or colon, a continuation opening on `, ; . )`).
 
+use super::is_leader_entry_text;
 use super::wrap_join::MIN_WRAP_WORDS;
 
 /// A run of this many leader dots marks a table-of-contents / index row.
@@ -31,7 +32,8 @@ const SENTENCE_END: &[char] = &['.', '!', '?', ';', '»', '"', '\u{201d}'];
 /// full line may simply be a paragraph's last line, so the next line must read
 /// as running text itself (not a short label such as a name or a title).
 ///
-/// Never joined either: a dot-leader row (table of contents, index) and a line
+/// Never joined either: a dot-leader row (table of contents, index; a whole
+/// entry whose leader is spaced, `Title . . . 5`, included) and a line
 /// opening on a label (`Source:`, `Note:`). After a sentence end, a line
 /// opening on an enumerator (`[4]`, `(2)`, `3.`) starts a new note or item.
 /// A figure/table title line is not continued by a line opening on a capital
@@ -46,7 +48,7 @@ pub(super) fn text_allows_join(last_line: &str, next: &str) -> bool {
         .is_some_and(|c| !matches!(c, ',' | ';' | '.' | ')'));
     let first_word = next.split_whitespace().next().unwrap_or("");
     let label = crate::reflow::trim_trailing_markup(first_word).ends_with(':');
-    let leader = last_line.contains(LEADER_DOTS) || next.contains(LEADER_DOTS);
+    let leader = last_line.contains(LEADER_DOTS) || next.contains(LEADER_DOTS) || is_leader_entry_text(last_line);
     let after_sentence_ok = !SENTENCE_END.contains(&end)
         || (next.split_whitespace().count() >= MIN_WRAP_WORDS && !is_enumerator(first_word));
     let wrapper = crate::reflow::whole_line_wrapper(last_line);

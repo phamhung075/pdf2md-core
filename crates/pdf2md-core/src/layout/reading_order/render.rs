@@ -117,7 +117,9 @@ pub(crate) fn render_spans(line: &[Span], page_width: Option<f64>) -> String {
                     if !out.is_empty() && !out.ends_with('\n') {
                         out.push('\n');
                     }
-                } else if gap > WORD_GAP_EM * size {
+                } else if gap > WORD_GAP_EM * size
+                    || keeps_leader_page_number(&line[..i], &line[i..])
+                {
                     // Ordinary inter-word space. A space *inside* emphasis is
                     // valid CommonMark (`**Mistral 7B**`), so if the styled run
                     // simply continues with the same non-plain style, keep `cur`
