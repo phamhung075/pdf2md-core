@@ -28,25 +28,30 @@ use super::*;
 /// body and the genuinely smaller table text stay separate classes but the
 /// body's own metric jitter does not split its vote.
 pub(crate) fn estimate_body_size(sizes: &[f64]) -> f64 {
-    if sizes.is_empty() {
-        return 10.0;
-    }
+    body_cluster(sizes).map_or(10.0, |(size, _)| size.max(1.0))
+}
+
+/// Relative width of one size class in the body-size vote. 5% keeps a 7pt
+/// table separate from a 10pt body (30% apart) while merging the ~2-4% jitter
+/// one nominal size carries.
+const CLUSTER_TOL: f64 = 0.05;
+
+/// The winning size class of [`estimate_body_size`]'s vote: its anchor size
+/// and how many sizes voted for it. `None` when no size is usable.
+fn body_cluster(sizes: &[f64]) -> Option<(f64, usize)> {
     let mut sorted: Vec<f64> = sizes
         .iter()
         .copied()
         .filter(|s| s.is_finite() && *s > 0.0)
         .collect();
     if sorted.is_empty() {
-        return 10.0;
+        return None;
     }
     sorted.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
 
     // Greedy 1-D clustering: a size joins the current cluster while it is within
     // `CLUSTER_TOL` of that cluster's anchor (its smallest member), so jitter
-    // chains cannot drift the anchor upward past a genuinely distinct size. 5%
-    // keeps a 7pt table separate from a 10pt body (30% apart) while merging the
-    // ~2-4% jitter one nominal size carries.
-    const CLUSTER_TOL: f64 = 0.05;
+    // chains cannot drift the anchor upward past a genuinely distinct size.
     let mut clusters: Vec<(f64, usize)> = Vec::new();
     for &s in &sorted {
         match clusters.last_mut() {
@@ -64,20 +69,78 @@ pub(crate) fn estimate_body_size(sizes: &[f64]) -> f64 {
             best_count = count;
         }
     }
-    best.max(1.0)
+    Some((best, best_count))
+}
+
+/// Most figures a line without letters may carry and still read as chart data
+/// labels that happen to share a baseline (`87`, `62 62`, `87 87 87`, `15%`)
+/// rather than a row of a numeric table, which carries a figure per column.
+const DATA_LABEL_MAX_TOKENS: usize = 3;
+
+/// Fewest lines the worded text must cast for its own size class before that
+/// class can stand in for a vote the data labels won: one table title and a
+/// two-line note over a page of numbers are not the page's running text.
+const MIN_WORDED_BODY_LINES: usize = 3;
+
+/// Whether a line is a short run of figures with no word in it: a chart data
+/// label, an axis tick, a map's value label.
+fn is_data_label_line(line: &[Span]) -> bool {
+    !line.iter().any(|s| s.text.chars().any(char::is_alphabetic)) && token_count(line) <= DATA_LABEL_MAX_TOKENS
+}
+
+/// Whitespace-separated tokens on a line. A producer draws one figure as
+/// several glyph runs (`7`|`3`), so a token boundary is a space in the text or
+/// a gap wider than an inter-word space between runs, as the renderer reads it.
+fn token_count(line: &[Span]) -> usize {
+    let mut tokens = 0usize;
+    let mut prev_end: Option<f64> = None;
+    let mut spaced = false;
+    for s in line {
+        if s.text.trim().is_empty() {
+            spaced = true;
+            continue;
+        }
+        let words = s.text.split_whitespace().count();
+        let joins_previous = match prev_end {
+            Some(end) => {
+                !spaced && !s.text.starts_with(char::is_whitespace) && s.x - end <= WORD_GAP_EM * s.size.max(0.1)
+            }
+            None => false,
+        };
+        tokens += words - usize::from(joins_previous);
+        prev_end = Some(s.x + s.word_advance);
+        spaced = s.text.ends_with(char::is_whitespace);
+    }
+    tokens
 }
 
 /// Computes the body (regular prose) font size for a full page's lines — the
 /// same anchor `build_doc_blocks` already uses to classify a line as a
 /// title/heading, now also the anchor the render functions below use to
 /// decide when to emit `#`/`##`/`###` instead of flat text.
+///
+/// A line chart's data labels sit on dozens of baselines of their own, one or
+/// a few small figures each, so a vote of one per line lets them outnumber the
+/// page's fifteen prose lines and drag the body down to the label size: every
+/// prose line then measured 1.4x "body" and became a heading, and the section
+/// title an H1. The worded lines are therefore also voted alone, without the
+/// data labels, and the larger of the two winners is the body. Labels can
+/// never lower the body below the running text this way, yet still raise it:
+/// a map whose large value labels are the page's only text besides a caption
+/// keeps them as its body instead of grading every label a heading.
 pub(crate) fn body_size_for(lines: &[Vec<Span>]) -> f64 {
-    let sizes: Vec<f64> = lines
-        .iter()
-        .map(|l| l.iter().map(|s| s.size).fold(0.0f64, f64::max))
-        .filter(|s| *s > 0.0)
-        .collect();
-    estimate_body_size(&sizes).max(1.0)
+    let line_size = |l: &Vec<Span>| l.iter().map(|s| s.size).fold(0.0f64, f64::max);
+    let sizes: Vec<f64> = lines.iter().map(line_size).filter(|s| *s > 0.0).collect();
+    let all = estimate_body_size(&sizes).max(1.0);
+    let worded: Vec<f64> =
+        lines.iter().filter(|l| !is_data_label_line(l)).map(line_size).filter(|s| *s > 0.0).collect();
+    match body_cluster(&worded) {
+        // Only a distinct, larger class replaces the vote: within one class the
+        // anchor stays the vote's own (its smallest member, a page number
+        // included), so a page without chart labels keeps its body exactly.
+        Some((size, count)) if count >= MIN_WORDED_BODY_LINES && size > all * (1.0 + CLUSTER_TOL) => size,
+        _ => all,
+    }
 }
 
 // ---------------------------------------------------------------------------

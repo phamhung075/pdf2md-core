@@ -193,3 +193,51 @@ fn page_route_keeps_capital_fractions() {
     let ruled = render_math(&label("RT", "nF", 200.0), &bars, PAGE_HEIGHT, false, None);
     assert!(ruled.contains(r"$\frac{RT}{nF}$"), "ruled RT/nF lost: {ruled}");
 }
+
+#[test]
+fn a_row_of_chart_data_labels_is_not_a_fraction_side() {
+    // A line chart prints each point's value above it; where two series meet,
+    // "66" sits just above "64 64" (two labels on one baseline). Two values on
+    // one side are two data points, never a numerator or a denominator.
+    let num = vec![span("66", 200.0, 500.0)];
+    let den = vec![span("64", 196.0, 500.0 - LABEL_PITCH), span("64", 206.0, 500.0 - LABEL_PITCH)];
+    let hits = detect_stacked_fractions(&[num, den]);
+    assert!(hits.is_empty(), "stacked data labels became a fraction: {hits:?}");
+    let num = vec![span("55", 195.0, 500.0), span("46", 205.0, 500.0)];
+    let den = vec![span("42", 195.0, 500.0 - LABEL_PITCH), span("48", 205.0, 500.0 - LABEL_PITCH)];
+    let hits = detect_stacked_fractions(&[num, den]);
+    assert!(hits.is_empty(), "stacked data labels became a fraction: {hits:?}");
+}
+
+#[test]
+fn a_single_short_term_over_another_is_still_a_barless_fraction() {
+    let stream = label("x", "2", 200.0);
+    assert_eq!(detect_stacked_fractions(&stream).len(), 1, "x over 2 must stay a fraction");
+}
+
+#[test]
+fn a_chart_line_under_a_data_label_is_not_a_fraction_bar() {
+    // The series line of a line chart runs flat between "66" above it and
+    // "64 64" below it: a drawn rule, but the side holding two values is a
+    // row of data points, not a denominator.
+    let num = vec![span("66", 200.0, 500.0)];
+    let den = vec![span("64", 196.0, 500.0 - LABEL_PITCH), span("64", 206.0, 500.0 - LABEL_PITCH)];
+    let bars: Vec<RuleSeg> = vec![(500.0 - LABEL_PITCH / 2.0, 185.0, 215.0)];
+    let hits = detect_fractions(&[num, den], &bars);
+    assert!(hits.is_empty(), "a chart line over data labels became a fraction bar: {hits:?}");
+    // One term over the same rule is still a fraction.
+    let bars: Vec<RuleSeg> = vec![(500.0 - LABEL_PITCH / 2.0, 197.0, 203.0)];
+    let hits = detect_fractions(&label("x", "2", 200.0), &bars);
+    assert_eq!(hits.len(), 1, "x over a rule over 2 must stay a fraction");
+}
+
+#[test]
+fn a_data_label_row_over_a_chart_line_is_not_a_fraction_numerator() {
+    // Two series' labels "64 64" sit above the flat series line and one label
+    // under it: the row above is two data points, not a numerator.
+    let num = vec![span("64", 196.0, 500.0), span("64", 206.0, 500.0)];
+    let den = vec![span("66", 200.0, 500.0 - LABEL_PITCH)];
+    let bars: Vec<RuleSeg> = vec![(500.0 - LABEL_PITCH / 2.0, 185.0, 215.0)];
+    let hits = detect_fractions(&[num, den], &bars);
+    assert!(hits.is_empty(), "data labels over a chart line became a fraction: {hits:?}");
+}

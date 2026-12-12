@@ -45,6 +45,8 @@ mod body_size;
 pub(crate) use body_size::*;
 mod structure;
 pub(crate) use structure::*;
+mod heading_wrap;
+use heading_wrap::continues_heading;
 mod doc_blocks;
 pub use doc_blocks::*;
 mod wrap_join;
@@ -167,6 +169,9 @@ pub(crate) enum LineRole {
 pub(crate) struct HeadingLine {
     pub level: u8,
     pub size: f64,
+    pub bold: bool,
+    /// Wrapped lines already joined to this heading (see `heading_wrap`).
+    pub wraps: u8,
     pub x0: f64,
     pub x1: f64,
     pub y: f64,
@@ -217,6 +222,8 @@ mod column_band_tests_part2;
 mod structural_tests_common;
 #[cfg(test)]
 mod structural_tests_part2;
+#[cfg(test)]
+mod body_size_tests;
 
 #[cfg(test)]
 mod zone_tests;

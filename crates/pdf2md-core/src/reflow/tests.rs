@@ -424,6 +424,30 @@
     }
 
     #[test]
+    fn a_title_wrapped_after_its_colon_merges_when_it_runs_on_lowercase() {
+        // A box title broken after its colon: the second line opens lowercase,
+        // so it is the same title running on, not a new heading.
+        let out = join("### Box 14 Expanding digital services for business:\n### supporting small firms");
+        assert_eq!(out, "### Box 14 Expanding digital services for business: supporting small firms");
+        // An uppercase heading after a colon is still a heading of its own.
+        let out = join("## Contents:\n## Overview");
+        assert_eq!(out, "## Contents:\n## Overview");
+    }
+
+    #[test]
+    fn a_title_wrapped_after_its_colon_merges_through_trailing_emphasis_and_figures() {
+        // The colon may sit inside the title's closing emphasis, and the run-on
+        // line may open with a year before its first (lowercase) word.
+        let out = join("### Box 14 **Expanding digital services for business:**\n### supporting small firms");
+        assert_eq!(out, "### Box 14 **Expanding digital services for business:** supporting small firms");
+        let out = join("### Income Distribution Measures:\n### 2022 and 2023");
+        assert_eq!(out, "### Income Distribution Measures: 2022 and 2023");
+        // A numbered heading after a colon is still a heading of its own.
+        let out = join("## Contents:\n## 2. Overview");
+        assert_eq!(out, "## Contents:\n## 2. Overview");
+    }
+
+    #[test]
     fn different_heading_levels_are_never_merged() {
         let out = join("# Chapter\n## Section\n### Subsection");
         assert_eq!(out, "# Chapter\n## Section\n### Subsection");

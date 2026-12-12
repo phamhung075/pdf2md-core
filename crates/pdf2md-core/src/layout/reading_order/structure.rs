@@ -97,7 +97,7 @@ fn weighted_avg_size(sized: &[&Span]) -> f64 {
 }
 
 /// Whether the majority of a line's visible spans are bold.
-fn line_is_bold(sized: &[&Span]) -> bool {
+pub(super) fn line_is_bold(sized: &[&Span]) -> bool {
     sized.iter().filter(|s| s.is_bold).count() * 2 > sized.len()
 }
 
@@ -271,13 +271,13 @@ pub(super) fn explicit_dot_ordinal(line: &[Span]) -> Option<usize> {
 }
 
 /// Build the heading geometry remembered for the next visual line.
-fn heading_line_of(line: &[Span], level: u8, size: f64) -> HeadingLine {
+fn heading_line_of(line: &[Span], level: u8, size: f64, bold: bool) -> HeadingLine {
     let x0 = line.iter().map(|s| s.x).fold(f64::INFINITY, f64::min);
     let x1 = line
         .iter()
         .map(|s| s.x + s.advance)
         .fold(f64::NEG_INFINITY, f64::max);
-    HeadingLine { level, size, x0, x1, y: line[0].y }
+    HeadingLine { level, size, bold, x0, x1, y: line[0].y, wraps: 0 }
 }
 
 /// True when `line` is the translation half of a bilingual heading pair: it
@@ -295,6 +295,12 @@ fn is_bilingual_translation(
     if line.is_empty() {
         return false;
     }
+    directly_under(prev, line, size) && (level > prev.level || !bold || size < prev.size)
+}
+
+/// Whether `line` (drawn at `size`) sits on the next baseline under the
+/// heading `prev` and overlaps its horizontal extent.
+pub(super) fn directly_under(prev: &HeadingLine, line: &[Span], size: f64) -> bool {
     let pitch = prev.y - line[0].y;
     if !(0.0..=BILINGUAL_MAX_PITCH_EM * size).contains(&pitch) {
         return false;
@@ -304,10 +310,7 @@ fn is_bilingual_translation(
         .iter()
         .map(|s| s.x + s.advance)
         .fold(f64::NEG_INFINITY, f64::max);
-    if x1 < prev.x0 || x0 > prev.x1 {
-        return false;
-    }
-    level > prev.level || !bold || size < prev.size
+    x1 >= prev.x0 && x0 <= prev.x1
 }
 
 /// Classifies one visual line, threading `list_state` across consecutive
@@ -335,8 +338,12 @@ pub(crate) fn classify_line<'a>(
             list_state.last_heading = None;
             return (LineRole::Body, line);
         }
-        list_state.last_heading = Some(heading_line_of(line, level, size));
+        list_state.last_heading = Some(heading_line_of(line, level, size, bold));
         return (LineRole::Heading(level), line);
+    }
+    if let Some(prev) = list_state.last_heading.filter(|p| !sized.is_empty() && continues_heading(p, line, &sized)) {
+        list_state.last_heading = Some(HeadingLine { y: line[0].y, wraps: prev.wraps + 1, ..prev });
+        return (LineRole::Heading(prev.level), line);
     }
     if let Some((ordered, skip)) = detect_list_marker(line) {
         list_state.last_heading = None;

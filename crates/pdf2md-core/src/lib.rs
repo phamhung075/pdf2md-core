@@ -40,6 +40,7 @@ pub mod models;
 pub mod phash;
 pub mod reflow;
 mod spacing;
+mod text_case;
 mod time;
 pub mod text_extract;
 
@@ -141,6 +142,10 @@ mod regression_tests_repeated_caption;
 mod regression_tests_charts;
 #[cfg(test)]
 mod regression_tests_charts_guards;
+#[cfg(test)]
+mod regression_tests_chart_body_size;
+#[cfg(test)]
+mod regression_tests_wrapped_subheading;
 #[cfg(test)]
 mod regression_tests_annex_tables;
 #[cfg(test)]

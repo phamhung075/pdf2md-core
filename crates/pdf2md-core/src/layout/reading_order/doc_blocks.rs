@@ -8,12 +8,7 @@ use super::*;
 
 /// Build the structured block list for a glyph page in reading order.
 pub fn build_doc_blocks(lines: &[Vec<Span>], page_height: f64, page_width: Option<f64>) -> Vec<DocBlock> {
-    let sizes: Vec<f64> = lines
-        .iter()
-        .map(|l| l.iter().map(|s| s.size).fold(0.0f64, f64::max))
-        .filter(|s| *s > 0.0)
-        .collect();
-    let body = estimate_body_size(&sizes).max(1.0);
+    let body = body_size_for(lines);
     let title_size = body * 1.6;
     let max_y = lines
         .iter()

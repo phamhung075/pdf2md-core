@@ -102,12 +102,20 @@ fn headings_join(prev: &str, next: &str) -> bool {
             pl == nl
                 && !pt.is_empty()
                 && !nt.is_empty()
-                && !ends_sentence(pt)
+                && (!ends_sentence(pt) || runs_on_after_colon(pt, nt))
                 && !is_page_marker_heading(pt)
                 && !is_page_marker_heading(nt)
         }
         _ => false,
     }
+}
+
+/// True when a heading ending in `:` is continued by a heading whose first
+/// letter is lowercase: a title wrapped after its colon (`... for business:` /
+/// `supporting MSME formalization`, `... Income:` / `2022 and 2023`), not a
+/// second heading. The line classifier joins the same lines by the same cue.
+fn runs_on_after_colon(prev: &str, next: &str) -> bool {
+    trim_trailing_markup(prev).ends_with(':') && crate::text_case::opens_lowercase(next)
 }
 
 /// True for an ordered-list marker (`N. `) at the start of the line.

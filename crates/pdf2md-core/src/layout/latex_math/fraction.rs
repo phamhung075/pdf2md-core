@@ -85,8 +85,11 @@ pub(super) fn is_fraction_bar(line: RuleSeg, num_line: &[Span], den_line: &[Span
         return false;
     }
     // A drawn bar is the strongest evidence of math, so only an amount (whose
-    // `$` would also break the LaTeX) vetoes it; map codes are bar-less.
-    if holds_currency(&render_cell_plain(num_line)) || holds_currency(&render_cell_plain(den_line)) {
+    // `$` would also break the LaTeX) or a row of separate values (chart data
+    // labels either side of a flat series line) vetoes it; map codes are
+    // bar-less.
+    let (num_text, den_text) = (render_cell_plain(num_line), render_cell_plain(den_line));
+    if holds_currency(&num_text) || holds_currency(&den_text) || is_value_row(&num_text) || is_value_row(&den_text) {
         return false;
     }
     // The bar must be horizontally near the numerator/denominator (centred),
@@ -247,6 +250,20 @@ pub(super) fn is_map_label(num: &str, den: &str) -> bool {
         || (is_plain_value(num) && is_region_code(den))
 }
 
+/// True when `text` is two or more separate printed values ("64 64",
+/// "55 46"): a chart's data labels sharing a baseline. One side of a bar-less
+/// fraction is one term; two values side by side are two data points.
+fn is_value_row(text: &str) -> bool {
+    let mut values = 0usize;
+    for token in text.split_whitespace() {
+        if !is_plain_value(token) {
+            return false;
+        }
+        values += 1;
+    }
+    values >= 2
+}
+
 /// Detect a built-up fraction WITHOUT an explicit rule, as a stacked pair of
 /// short, similarly-sized glyph runs that are tightly stacked and horizontally
 /// centred. Used when the producer draws no fraction bar (many simple formulas).
@@ -291,7 +308,7 @@ pub(super) fn detect_stacked_fractions(stream: &[Vec<Span>]) -> Vec<FractionHit>
         if holds_word(&n_text) || holds_word(&d_text) {
             continue;
         }
-        if is_map_label(&n_text, &d_text) {
+        if is_map_label(&n_text, &d_text) || is_value_row(&n_text) || is_value_row(&d_text) {
             continue;
         }
         let (nx0, _, nx1, _) = line_bbox(num);
