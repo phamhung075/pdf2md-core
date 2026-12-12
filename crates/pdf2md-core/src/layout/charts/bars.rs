@@ -20,7 +20,8 @@
 //! empty; values never shift. Bars with no value inside stay a picture.
 
 use super::bar_labels::{category_labels, stray_values};
-use super::legend::{entries, Entry};
+use super::bar_ends::end_tables;
+use super::legend::{entries, series, Entry};
 use super::tokens::{tick_value, Tok};
 use crate::layout::glyph_stream::FillRect;
 use crate::layout::Span;
@@ -35,11 +36,6 @@ const BAND_GAP_MAX: f64 = 2.5;
 const THICKNESS_RATIO_MAX: f64 = 1.5;
 /// A chart has at least this many bars, and this many of them stacked.
 const MIN_BARS: usize = 2;
-/// A chart's legend entries lie within this many em of its bars.
-const LEGEND_REACH_EM: f64 = 8.0;
-/// Legend entries whose swatches' tops are this many em apart are on
-/// different legend rows.
-const LEGEND_ROW_EM: f64 = 0.5;
 /// At least this fraction of a chart's segments carry a value.
 const MIN_LABELLED_FRACTION: f64 = 0.5;
 
@@ -179,13 +175,7 @@ fn charts(mut bands: Vec<Band>, horizontal: bool, valued: &[bool]) -> Vec<Vec<Ba
     out
 }
 
-fn rect_gap(a: (f64, f64, f64, f64), b: &FillRect) -> f64 {
-    let dx = (b.x0 - a.2).max(a.0 - b.x1).max(0.0);
-    let dy = (b.y0 - a.3).max(a.1 - b.y1).max(0.0);
-    dx.hypot(dy)
-}
-
-fn cell(s: &str) -> String {
+pub(super) fn cell(s: &str) -> String {
     s.trim().replace('|', "\\|")
 }
 
@@ -211,10 +201,21 @@ fn split_numbers(toks: &[Tok], lines: &[Vec<Span>]) -> Vec<Tok> {
     out
 }
 
-/// Every labelled stacked bar chart on the page, as a table.
+/// Every labelled bar chart on the page, as a table: stacked bars with their
+/// values inside, then bars with their values past their ends
+/// ([`super::bar_ends`]).
 pub(crate) fn find_bar_tables(lines: &[Vec<Span>], toks: &[Tok], fills: &[FillRect]) -> Vec<BarTable> {
     let toks = &split_numbers(toks, lines);
     let legend = entries(toks, fills);
+    // A stacked chart's bars carry their values inside, which an
+    // end-labelled chart refuses, so the two readings never share bars.
+    let mut tables = stacked_tables(toks, fills, &legend);
+    tables.extend(end_tables(toks, fills, &legend));
+    tables
+}
+
+/// Every labelled stacked bar chart on the page, as a table.
+fn stacked_tables(toks: &[Tok], fills: &[FillRect], legend: &[Entry]) -> Vec<BarTable> {
     if legend.len() < MIN_BARS {
         return Vec::new();
     }
@@ -255,7 +256,7 @@ pub(crate) fn find_bar_tables(lines: &[Vec<Span>], toks: &[Tok], fills: &[FillRe
         (true, false) => (false, down),
         _ => return Vec::new(),
     };
-    found.into_iter().filter_map(|bars| table(&bars, horizontal, toks, fills, &legend, &inside, &names)).collect()
+    found.into_iter().filter_map(|bars| table(&bars, horizontal, toks, fills, legend, &inside, &names)).collect()
 }
 
 /// One chart's table, or `None` when any piece does not map without doubt.
@@ -291,45 +292,16 @@ fn table(
     for tok in labels.iter().flatten().map(|&t| &toks[t]) {
         extent = (extent.0.min(tok.x0), extent.1.min(tok.bottom()), extent.2.max(tok.x1), extent.3.max(tok.top()));
     }
-    // Series: the legend grows from the chart one entry at a time, each the
-    // nearest entry of a colour still unnamed (a legend listed down the side,
-    // or set wide along a row, reaches the chart through its own entries and
-    // their names).
     let mut colours: Vec<_> = Vec::new();
     for &s in &all {
         if !colours.contains(&fills[s].colour) {
             colours.push(fills[s].colour);
         }
     }
-    let mut series: Vec<&Entry> = Vec::new();
-    let mut zone = extent;
-    while series.len() < colours.len() {
-        let gap = |e: &Entry| rect_gap(zone, &fills[e.swatch]);
-        let e = legend
-            .iter()
-            .filter(|e| colours.contains(&e.colour) && !series.iter().any(|s| s.colour == e.colour))
-            .min_by(|a, b| gap(a).total_cmp(&gap(b)))?;
-        if gap(e) > LEGEND_REACH_EM * em {
-            return None;
-        }
-        // The entry's name reaches on to the next entry.
-        for t in e.names.iter().map(|&t| &toks[t]) {
-            zone = (zone.0.min(t.x0), zone.1.min(t.bottom()), zone.2.max(t.x1), zone.3.max(t.top()));
-        }
-        series.push(e);
-    }
+    let (series, zone) = series(legend, &colours, extent, fills, toks, em)?;
     if series.len() < MIN_BARS {
         return None;
     }
-    let tol = LEGEND_ROW_EM * em;
-    series.sort_by(|a, b| {
-        let (fa, fb) = (&fills[a.swatch], &fills[b.swatch]);
-        if (fa.y1 - fb.y1).abs() <= tol {
-            fa.x0.total_cmp(&fb.x0)
-        } else {
-            fb.y1.total_cmp(&fa.y1)
-        }
-    });
     let mut lines = vec![
         format!("| |{}", series.iter().map(|e| format!(" {} |", cell(&e.name(toks)))).collect::<String>()),
         format!("| --- |{}", " --- |".repeat(series.len())),

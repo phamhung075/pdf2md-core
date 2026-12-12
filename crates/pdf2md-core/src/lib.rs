@@ -151,6 +151,12 @@ mod regression_tests_bar_tables_shapes;
 #[cfg(test)]
 mod regression_tests_bar_tables_guards;
 #[cfg(test)]
+mod regression_tests_bar_ends;
+#[cfg(test)]
+mod regression_tests_bar_ends_guards;
+#[cfg(test)]
+mod regression_tests_bar_ends_shapes;
+#[cfg(test)]
 mod regression_tests_wrapped_subheading;
 #[cfg(test)]
 mod regression_tests_annex_tables;

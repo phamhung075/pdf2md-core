@@ -24,6 +24,15 @@ const NAME_JOIN_EM: f64 = 1.0;
 /// is a script: above it a footnote marker (`SARL¹`), below it a subscript
 /// (`CO₂`).
 const SCRIPT_MAX_SIZE: f64 = 0.85;
+/// A chart's legend entries lie within this many em of its bars.
+const LEGEND_REACH_EM: f64 = 8.0;
+/// Legend entries whose swatches' tops are this many em apart are on
+/// different legend rows.
+const LEGEND_ROW_EM: f64 = 0.5;
+/// A four-digit number in this range names a series by its year (`2016`).
+const YEAR_MIN: f64 = 1900.0;
+const YEAR_MAX: f64 = 2100.0;
+const YEAR_DIGITS: usize = 4;
 
 /// One legend entry: the swatch (index into the fills), its colour, and the
 /// name's tokens top-down.
@@ -90,7 +99,66 @@ fn is_swatch_for(f: &FillRect, t: &Tok) -> bool {
         && gap <= NAME_GAP_EM * t.size
         && t.bottom() <= f.y1
         && t.top() >= f.y0
-        && tick_value(&t.text).is_none()
+        && (tick_value(&t.text).is_none() || is_year(&t.text))
+}
+
+/// A bare year (`2016`), which names a series as well as a word does.
+fn is_year(text: &str) -> bool {
+    let t = text.trim();
+    t.len() == YEAR_DIGITS && t.bytes().all(|b| b.is_ascii_digit()) && tick_value(t).is_some_and(|v| (YEAR_MIN..=YEAR_MAX).contains(&v))
+}
+
+/// A box `(x0, y0, x1, y1)`.
+pub(super) type Zone = (f64, f64, f64, f64);
+
+/// Distance between a box and a fill.
+pub(super) fn rect_gap(a: Zone, b: &FillRect) -> f64 {
+    let dx = (b.x0 - a.2).max(a.0 - b.x1).max(0.0);
+    let dy = (b.y0 - a.3).max(a.1 - b.y1).max(0.0);
+    dx.hypot(dy)
+}
+
+/// The legend entries that name `colours`, in the legend's reading order,
+/// and the chart's extent grown over them; `None` when a colour has no entry
+/// near the chart. The legend grows from `extent` one entry at a time, each
+/// the nearest entry of a colour still unnamed (a legend listed down the
+/// side, or set wide along a row, reaches the chart through its own entries
+/// and their names).
+pub(super) fn series<'a>(
+    legend: &'a [Entry],
+    colours: &[FillColour],
+    extent: Zone,
+    fills: &[FillRect],
+    toks: &[Tok],
+    em: f64,
+) -> Option<(Vec<&'a Entry>, Zone)> {
+    let mut series: Vec<&Entry> = Vec::new();
+    let mut zone = extent;
+    while series.len() < colours.len() {
+        let gap = |e: &Entry| rect_gap(zone, &fills[e.swatch]);
+        let e = legend
+            .iter()
+            .filter(|e| colours.contains(&e.colour) && !series.iter().any(|s| s.colour == e.colour))
+            .min_by(|a, b| gap(a).total_cmp(&gap(b)))?;
+        if gap(e) > LEGEND_REACH_EM * em {
+            return None;
+        }
+        // The entry's name reaches on to the next entry.
+        for t in e.names.iter().map(|&t| &toks[t]) {
+            zone = (zone.0.min(t.x0), zone.1.min(t.bottom()), zone.2.max(t.x1), zone.3.max(t.top()));
+        }
+        series.push(e);
+    }
+    let tol = LEGEND_ROW_EM * em;
+    series.sort_by(|a, b| {
+        let (fa, fb) = (&fills[a.swatch], &fills[b.swatch]);
+        if (fa.y1 - fb.y1).abs() <= tol {
+            fa.x0.total_cmp(&fb.x0)
+        } else {
+            fb.y1.total_cmp(&fa.y1)
+        }
+    });
+    Some((series, zone))
 }
 
 /// Every legend entry on the page.

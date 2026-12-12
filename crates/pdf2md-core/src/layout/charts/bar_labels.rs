@@ -31,6 +31,9 @@ const END_REACH_EM: f64 = 4.0;
 
 /// A label belongs to the nearest bar within this fraction of the pitch.
 const LABEL_REACH_PITCH: f64 = 0.5;
+/// A label-column line this many pitches past the first or last bar is still
+/// the chart's (a heading over a group of bars).
+const ORPHAN_REACH_PITCH: f64 = 1.0;
 
 /// Distance between consecutive bar centres (bars in reading order).
 fn pitch(bars: &[Band], horizontal: bool) -> f64 {
@@ -120,4 +123,28 @@ pub(super) fn stray_values(bars: &[Band], horizontal: bool, toks: &[Tok], used: 
                 }
             })
     })
+}
+
+/// Whether a token free of the chart (`taken` are its values, labels and
+/// legend names) sits where a category label would: in the label column of
+/// horizontal bars within a pitch of the first or last bar (a group heading
+/// with no bar of its own), or in the first label line under columns, up to a
+/// pitch past the first or last column (a category drawn with no column).
+/// Such a label belongs to no bar, and the chart is not read.
+pub(super) fn orphan_label(bars: &[Band], horizontal: bool, toks: &[Tok], taken: &[usize], em: f64) -> bool {
+    let reach = ORPHAN_REACH_PITCH * pitch(bars, horizontal);
+    let free = toks.iter().enumerate().filter(|(i, _)| !taken.contains(i)).map(|(_, t)| t);
+    if horizontal {
+        let left = bars.iter().map(|b| b.x0).fold(f64::INFINITY, f64::min);
+        let (lo, hi) = bars.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |a, b| (a.0.min(b.y0), a.1.max(b.y1)));
+        free.into_iter().any(|t| {
+            t.x1 <= left + EDGE_TOL_PT && t.x1 >= left - LABEL_GAP_EM * em && t.cy() >= lo - reach && t.cy() <= hi + reach
+        })
+    } else {
+        let bottom = bars.iter().map(|b| b.y0).fold(f64::INFINITY, f64::min);
+        let (lo, hi) = bars.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |a, b| (a.0.min(b.x0), a.1.max(b.x1)));
+        free.into_iter().any(|t| {
+            t.top() <= bottom + EDGE_TOL_PT && t.top() >= bottom - LABEL_DROP_EM * em && t.cx() >= lo - reach && t.cx() <= hi + reach
+        })
+    }
 }
