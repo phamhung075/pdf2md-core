@@ -439,10 +439,12 @@ pub(super) fn merge_form(
     }
 }
 
-/// Remove every horizontal span fully covered by a cover painted after it.
-pub(super) fn drop_occluded(spans: &mut Vec<Span>, occluders: &[Occluder]) {
+/// Remove every horizontal span fully covered by a cover painted after it,
+/// and return the removed spans in drawing order.
+pub(super) fn drop_occluded(spans: &mut Vec<Span>, occluders: &[Occluder]) -> Vec<Span> {
+    let mut hidden = Vec::new();
     if occluders.is_empty() {
-        return;
+        return hidden;
     }
     let mut i = 0usize;
     spans.retain(|s| {
@@ -453,12 +455,17 @@ pub(super) fn drop_occluded(spans: &mut Vec<Span>, occluders: &[Occluder]) {
         }
         let (x0, x1) = (s.x.min(s.x + s.advance), s.x.max(s.x + s.advance));
         let (y0, y1) = (s.y - GLYPH_DESCENT_EM * s.size, s.y + GLYPH_ASCENT_EM * s.size);
-        !occluders.iter().any(|o| {
+        let covered = occluders.iter().any(|o| {
             o.before > idx
                 && x0 >= o.rect.0 - COVER_SLACK_PT
                 && x1 <= o.rect.2 + COVER_SLACK_PT
                 && y0 >= o.rect.1 - COVER_SLACK_PT
                 && y1 <= o.rect.3 + COVER_SLACK_PT
-        })
+        });
+        if covered {
+            hidden.push(s.clone());
+        }
+        !covered
     });
+    hidden
 }

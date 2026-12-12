@@ -215,6 +215,8 @@ mod cm_directory_fixture;
 #[cfg(test)]
 mod regression_tests_cm_fragments;
 #[cfg(test)]
+mod regression_tests_covered_digits;
+#[cfg(test)]
 mod td_fragment_fixture;
 #[cfg(test)]
 mod regression_tests_td_fragments;

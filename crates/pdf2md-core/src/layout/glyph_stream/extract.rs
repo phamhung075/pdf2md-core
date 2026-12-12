@@ -19,6 +19,8 @@ struct GlyphPrefix {
     ink: Vec<InkBox>,
     /// Filled rectangles with their colours (labelled bar charts).
     fills: Vec<FillRect>,
+    /// Spans a later opaque cover hides, removed from `spans`.
+    occluded: Vec<Span>,
     vertical_up_chars: usize,
     vertical_down_chars: usize,
     page_height: f64,
@@ -77,7 +79,7 @@ fn extract_glyph_prefix(doc: &Document, page_id: ObjectId) -> Result<GlyphPrefix
     } = walk;
     // Text a later opaque white-out paints over is invisible: drop it before
     // any line building (a chart exported twice, first copy whited out).
-    drop_occluded(&mut spans, &occluders);
+    let occluded = drop_occluded(&mut spans, &occluders);
     // The same text drawn twice at an offset on one baseline reads once.
     drop_offset_overprints(&mut spans);
     // A `Tc` gap that is a word space on its line becomes visible whitespace.
@@ -89,6 +91,7 @@ fn extract_glyph_prefix(doc: &Document, page_id: ObjectId) -> Result<GlyphPrefix
         cell_rects,
         ink,
         fills,
+        occluded,
         vertical_up_chars,
         vertical_down_chars,
         page_height,
@@ -133,6 +136,15 @@ pub fn page_glyph_spans(doc: &Document, page_id: ObjectId) -> Result<PageSpans, 
     })
 }
 
+/// Text of the runs a later opaque fill hides on this page (one run per line),
+/// which the geometry engine drops before any layout work. Empty when the
+/// page cannot be walked.
+pub(crate) fn page_occluded_text(doc: &Document, page_id: ObjectId) -> String {
+    extract_glyph_prefix(doc, page_id)
+        .map(|p| p.occluded.iter().map(|s| s.text.as_str()).collect::<Vec<_>>().join("\n"))
+        .unwrap_or_default()
+}
+
 /// Extract text for a glyph-positioned page using geometry reconstruction.
 /// When `detect_tables` is false, returns the plain reading-order text with
 /// no table recovery (byte-identical to the table-less renderer).
@@ -151,6 +163,7 @@ pub fn extract_page_glyphs(
         mut cell_rects,
         mut ink,
         fills,
+        occluded: _,
         vertical_up_chars,
         vertical_down_chars,
         mut page_height,

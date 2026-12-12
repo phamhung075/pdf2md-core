@@ -212,16 +212,37 @@ pub(crate) fn first_line_looks_like_heading(text: &str) -> bool {
 /// bottom-up, labels split across text objects), the digit runs differ while no
 /// value was dropped; a value missing from `layout` still lowers a count.
 pub(crate) fn loses_digit_glyphs(walker: &str, layout: &str) -> bool {
-    const DECIMAL_DIGITS: usize = 10;
-    let count = |s: &str| {
-        let mut n = [0usize; DECIMAL_DIGITS];
-        for d in s.chars().filter_map(|c| c.to_digit(10)) {
-            n[d as usize] += 1;
-        }
-        n
-    };
-    let (w, l) = (count(walker), count(layout));
-    w.iter().zip(l.iter()).any(|(w, l)| l < w)
+    loses_visible_digit_glyphs(walker, layout, "")
+}
+
+/// Number of decimal digits counted by [`digit_counts`].
+const DECIMAL_DIGITS: usize = 10;
+
+/// Copies of each decimal digit in `s`.
+fn digit_counts(s: &str) -> [usize; DECIMAL_DIGITS] {
+    let mut n = [0usize; DECIMAL_DIGITS];
+    for d in s.chars().filter_map(|c| c.to_digit(10)) {
+        n[d as usize] += 1;
+    }
+    n
+}
+
+/// [`loses_digit_glyphs`] that does not count `hidden` against `layout`: the
+/// text of runs a later opaque fill covers (a stray chart label under a bar).
+/// The string walker decodes such text although it is invisible; the geometry
+/// engine drops it on purpose, so its digits are not a loss. Each hidden digit
+/// excuses one missing copy only.
+pub(crate) fn loses_visible_digit_glyphs(walker: &str, layout: &str, hidden: &str) -> bool {
+    let (w, l, h) = (digit_counts(walker), digit_counts(layout), digit_counts(hidden));
+    (0..DECIMAL_DIGITS).any(|d| l[d] + h[d] < w[d])
+}
+
+/// Digit loss of a CTM-fragmented page's geometry output against its walker
+/// text. Only when digits are missing is the page walked again for the text
+/// its opaque fills cover, which the geometry engine dropped on purpose.
+pub(crate) fn cm_page_loses_digits(doc: &Document, page_id: ObjectId, walker: &str, layout: &str) -> bool {
+    loses_digit_glyphs(walker, layout)
+        && loses_visible_digit_glyphs(walker, layout, &crate::layout::page_occluded_text(doc, page_id))
 }
 
 /// Fewest walker line pairs the layout text must split before its order is

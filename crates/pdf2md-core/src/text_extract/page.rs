@@ -256,7 +256,7 @@ pub(super) fn extract_page(
                     // fragments the geometry reads in another order (chart
                     // ticks), so its loss is judged by digit counts.
                     let lost_digits = if cm_fragmented {
-                        loses_digit_glyphs(&walker, &pt.text)
+                        cm_page_loses_digits(doc, page_id, &walker, &pt.text)
                     } else {
                         loses_digit_content(&walker, &pt.text)
                     };
