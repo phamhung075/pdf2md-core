@@ -31,7 +31,7 @@
 //! [`super::numbered_rows`].
 
 use super::header_rows::line_font_size;
-use super::leader_header::{header_line, ruled_leader_header_rows};
+use super::leader_header::{header_line, ruled_leader_header_band};
 use super::leader_rows::{
     absorb_values, assign_values, is_mark_line, parse_leader_row, supported_columns, value_columns, values_left_of, LeaderRow, ValueColumn,
 };
@@ -256,10 +256,12 @@ fn segment_table(
     if body.iter().filter(|(i, _)| anchors.lines.contains(i)).count() < anchors.min_rows {
         return None;
     }
-    let mut header = ruled_leader_header_rows(lines, body[0].0, cols, rules);
+    let (mut header, top) = ruled_leader_header_band(lines, body[0].0, cols, rules);
     // The header never climbs into the segment rebuilt just above (`floor`):
     // a band label's header lookup would otherwise claim that table's last row.
-    header.retain(|(i, _)| floor.map_or(true, |f| *i > f));
+    let below_floor = |i: usize| floor.map_or(true, |f| i > f);
+    header.retain(|(i, _)| below_floor(*i));
+    let top = top.filter(|&t| below_floor(t));
     if header.is_empty() && !reads_as_data(&body, cols) {
         return None;
     }
@@ -269,7 +271,7 @@ fn segment_table(
         let lead = body.iter().take_while(|(i, _)| is_section(*i)).count();
         body.drain(..lead);
     }
-    let start = header.first().map_or(body[0].0, |(i, _)| *i);
+    let start = header.first().map_or(body[0].0, |(i, _)| top.map_or(*i, |t| t.min(*i)));
     let end = body.last()?.0;
     let (header, body) = apply_line_numbers(lines, rows, header, body, cols.first()?.x0);
     let mut bbox = BoundingBox::new(f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY);

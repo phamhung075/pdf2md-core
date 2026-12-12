@@ -23,6 +23,9 @@ use super::leader_rows::{is_value_text, leader_run, ValueColumn};
 use super::rulers::{line_words, min_gutter_for, row_cells};
 use crate::layout::glyph_stream::Span;
 
+#[path = "leader_header_stacked.rs"]
+mod stacked;
+
 /// A drawn horizontal rule: `(y, x0, x1)`.
 type Rule = (f64, f64, f64);
 
@@ -46,6 +49,9 @@ const MIN_COLUMN_ROW_FILL: f64 = 0.5;
 /// separate cells when farther apart than this fraction of the narrowest gap
 /// between two value columns.
 const DENSE_HEADER_GAP_FRAC: f64 = 0.6;
+/// A per-column label overhanging its slot into a gutter runs past its own
+/// column's values by at most this many em.
+const COLUMN_OVERHANG_MAX_EM: f64 = 0.5;
 
 /// How one header line reads over the value columns.
 pub(super) enum HeaderKind {
@@ -60,16 +66,32 @@ fn slot_bounds(cols: &[ValueColumn]) -> Vec<f64> {
     cols.windows(2).map(|p| 0.5 * (p[0].x1 + p[1].x0)).collect()
 }
 
-/// The cells as one label per column: every cell lies inside a single
-/// column slot, no slot is labelled twice, and enough columns are labelled.
-fn as_column_row(cells: &[(f64, f64, String)], cols: &[ValueColumn]) -> Option<Vec<(usize, String)>> {
+/// The column a header cell spanning `x0..x1` labels: the slot its centre
+/// falls in, when the cell lies inside that slot, or when it overhangs the
+/// slot into a narrow gutter, past its own column's values by at most
+/// [`COLUMN_OVERHANG_MAX_EM`] of the line's `size`, and over no other
+/// column's ("Philadelphia" a glyph wider than its column). A cell over two
+/// columns' values, or running far past its column (into a wide gutter),
+/// labels no single column.
+fn column_slot(x0: f64, x1: f64, cols: &[ValueColumn], bounds: &[f64], size: f64) -> Option<usize> {
+    let slot = bounds.iter().take_while(|&&b| 0.5 * (x0 + x1) >= b).count();
+    let lo = if slot == 0 { f64::NEG_INFINITY } else { bounds[slot - 1] };
+    let hi = bounds.get(slot).copied().unwrap_or(f64::INFINITY);
+    let over = |c: &ValueColumn| x0 < c.x1 && x1 > c.x0;
+    let overhang = (cols[slot].x0 - x0).max(x1 - cols[slot].x1);
+    let only_own = overhang <= COLUMN_OVERHANG_MAX_EM * size && cols.iter().enumerate().all(|(k, c)| k == slot || !over(c));
+    ((x0 >= lo && x1 <= hi) || only_own).then_some(slot)
+}
+
+/// The cells as one label per column: every cell labels a single column
+/// ([`column_slot`]), no column is labelled twice, and enough columns are
+/// labelled.
+fn as_column_row(cells: &[(f64, f64, String)], cols: &[ValueColumn], size: f64) -> Option<Vec<(usize, String)>> {
     let bounds = slot_bounds(cols);
     let mut out: Vec<(usize, String)> = Vec::new();
     for (x0, x1, text) in cells {
-        let slot = bounds.iter().take_while(|&&b| 0.5 * (x0 + x1) >= b).count();
-        let lo = if slot == 0 { f64::NEG_INFINITY } else { bounds[slot - 1] };
-        let hi = bounds.get(slot).copied().unwrap_or(f64::INFINITY);
-        if *x0 < lo || *x1 > hi || out.iter().any(|(c, _)| *c == slot) {
+        let slot = column_slot(*x0, *x1, cols, &bounds, size)?;
+        if out.iter().any(|(c, _)| *c == slot) {
             return None;
         }
         out.push((slot, text.clone()));
@@ -240,7 +262,7 @@ fn header_line_at(line: &[Span], cols: &[ValueColumn], split: f64, gutter: f64, 
         let y = baseline(line)?;
         ruled_group_row(&cells, cols, rules, y, line_font_size(line))
     };
-    let kind = match as_column_row(&cells, cols) {
+    let kind = match as_column_row(&cells, cols, line_font_size(line)) {
         Some(row) => HeaderKind::Columns(row),
         None => HeaderKind::Groups(ruled().or_else(|| as_group_row(&cells, cols))?),
     };
@@ -322,7 +344,15 @@ pub(super) fn leader_header_rows(lines: &[Vec<Span>], first: usize, cols: &[Valu
 /// under them. A mark-only line right above a header row (raised marks the
 /// line builder set apart) joins that row, which then starts at the marks'
 /// line.
+#[cfg(test)]
 pub(super) fn ruled_leader_header_rows(lines: &[Vec<Span>], first: usize, cols: &[ValueColumn], rules: &[Rule]) -> Vec<(usize, Vec<String>)> {
+    ruled_leader_header_band(lines, first, cols, rules).0
+}
+
+/// [`ruled_leader_header_rows`], and the first line of the header band: the
+/// first row's line, or the upper line of a stacked label joined into it
+/// (see [`stacked::join_stacked_labels`]).
+pub(super) fn ruled_leader_header_band(lines: &[Vec<Span>], first: usize, cols: &[ValueColumn], rules: &[Rule]) -> (Vec<(usize, Vec<String>)>, Option<usize>) {
     let mut found: Vec<(usize, Vec<String>)> = Vec::new();
     let mut stubs: Vec<(usize, Vec<String>)> = Vec::new();
     let mut seen_columns = false;
@@ -378,9 +408,14 @@ pub(super) fn ruled_leader_header_rows(lines: &[Vec<Span>], first: usize, cols: 
         found.pop();
     }
     found.reverse();
-    found
+    let top = found.first().map(|(i, _)| *i);
+    (stacked::join_stacked_labels(lines, found, cols), top)
 }
 
 #[cfg(test)]
 #[path = "leader_header_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "leader_header_stacked_tests.rs"]
+mod stacked_tests;
