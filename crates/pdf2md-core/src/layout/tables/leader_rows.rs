@@ -235,7 +235,7 @@ pub(super) fn is_mark_line(line: &[Span], row_size: f64) -> bool {
 }
 
 /// Whether `text` is a dotted placeholder (a run of dots and nothing else).
-fn is_fill(text: &str) -> bool {
+pub(super) fn is_fill(text: &str) -> bool {
     let t = text.trim();
     t.chars().filter(|&c| is_dot(c)).count() >= MIN_FILL_DOTS && t.chars().all(|c| is_dot(c) || c == ' ')
 }

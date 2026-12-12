@@ -41,6 +41,9 @@ use super::rulers::{min_gutter_for, TableHit};
 use crate::layout::glyph_stream::Span;
 use crate::models::BoundingBox;
 
+#[path = "leader_marks.rs"]
+mod leader_marks;
+
 /// A leader row carries at least this many values (a TOC entry carries one).
 const MIN_LEADER_VALUES: usize = 2;
 /// A region needs at least this many leader rows.
@@ -214,6 +217,7 @@ fn body_segments(
         for (v, c) in row.values.iter().zip(placed) {
             cells[c + 1] = v.text.clone();
         }
+        leader_marks::place_marks(&mut cells, &lines[i], cols);
         segments.last_mut().expect("never empty").push((i, cells));
     }
     segments

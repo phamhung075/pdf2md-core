@@ -229,3 +229,5 @@ mod regression_tests_footnoted_year_marks;
 mod regression_tests_release_marks;
 #[cfg(test)]
 mod regression_tests_cell_padding;
+#[cfg(test)]
+mod regression_tests_no_data_marks;
