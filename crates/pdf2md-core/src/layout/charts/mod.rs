@@ -16,14 +16,17 @@
 //! chart's text as one compact block ([`compose`]).
 
 mod axis;
+mod bar_labels;
+mod bars;
 mod compose;
+mod legend;
 mod region;
 mod table_header;
 mod tokens;
 #[cfg(test)]
 mod tests;
 
-use crate::layout::glyph_stream::InkBox;
+use crate::layout::glyph_stream::{FillRect, InkBox};
 use crate::layout::reading_order::DocBlock;
 use crate::layout::Span;
 
@@ -62,15 +65,23 @@ fn placeholder(i: usize) -> String {
 /// Take every recognised chart's text out of `lines` (top-down visual lines),
 /// leaving one placeholder line per chart where the chart reads. Returns the
 /// remaining lines and the charts; with no chart the lines are untouched.
-pub(crate) fn split_charts(lines: Vec<Vec<Span>>, ink: &[InkBox]) -> (Vec<Vec<Span>>, Vec<ChartBlock>) {
+pub(crate) fn split_charts(lines: Vec<Vec<Span>>, ink: &[InkBox], fills: &[FillRect]) -> (Vec<Vec<Span>>, Vec<ChartBlock>) {
     let toks = tokens::tokenize(&lines);
+    let mut tables = bars::find_bar_tables(&lines, &toks, fills);
     let axes = axis::find_axes(&toks, ink);
-    if axes.is_empty() {
+    if axes.is_empty() && tables.is_empty() {
         return (lines, Vec::new());
     }
     let mut charts = region::charts_from_axes(&axes, ink);
     region::claim_text(&mut charts, &toks);
+    // A bar chart drawn on a value axis keeps the chart's own text.
+    tables.retain(|t| !charts.iter().any(|c| t.x0 < c.rect.x1 && c.rect.x0 < t.x1 && t.y0 < c.rect.y1 && c.rect.y0 < t.y1));
+    // What a chart claimed lies inside its region, so the charts left claim
+    // nothing a table uses.
     let mut claimed: Vec<Vec<bool>> = lines.iter().map(|l| vec![false; l.len()]).collect();
+    for &(line, lo, hi) in tables.iter().flat_map(|t| &t.spans) {
+        claimed[line][lo..hi].iter_mut().for_each(|b| *b = true);
+    }
     let mut blocks = Vec::new();
     let mut bottoms = Vec::new();
     for (i, c) in charts.iter().enumerate() {
@@ -98,6 +109,11 @@ pub(crate) fn split_charts(lines: Vec<Vec<Span>>, ink: &[InkBox]) -> (Vec<Vec<Sp
         .collect();
     for (b, (bottom, size)) in blocks.iter().zip(bottoms) {
         insert_placeholder(&mut kept, b, &blocks, bottom, size);
+    }
+    for (k, t) in tables.into_iter().enumerate() {
+        let b = ChartBlock { placeholder: placeholder(blocks.len() + k), lines: t.lines, x0: t.x0, y0: t.y0, x1: t.x1, y1: t.y1 };
+        insert_above(&mut kept, &b, t.size);
+        blocks.push(b);
     }
     (kept, blocks)
 }
@@ -128,21 +144,35 @@ fn insert_placeholder(lines: &mut Vec<Vec<Span>>, b: &ChartBlock, all: &[ChartBl
         (None, Some(n)) => n.max(bottom) + size,
         (None, None) => bottom,
     };
-    lines.insert(
-        at,
-        vec![Span {
-            text: b.placeholder.clone(),
-            x: b.x0,
-            y,
-            size,
-            advance: size,
-            word_advance: size,
-            is_bold: false,
-            is_italic: false,
-            is_underline: false,
-            is_vertical: false,
-        }],
-    );
+    lines.insert(at, vec![placeholder_span(b, y, size)]);
+}
+
+/// Insert `b`'s placeholder line where the chart starts: before the first
+/// line under its top.
+fn insert_above(lines: &mut Vec<Vec<Span>>, b: &ChartBlock, size: f64) {
+    let at = lines.iter().position(|l| l[0].y < b.y1).unwrap_or(lines.len());
+    let y = match (at.checked_sub(1).map(|i| lines[i][0].y), lines.get(at).map(|l| l[0].y)) {
+        (Some(p), Some(n)) => 0.5 * (p + n),
+        (Some(p), None) => p.min(b.y1) - size,
+        (None, Some(n)) => n.max(b.y1) + size,
+        (None, None) => b.y1,
+    };
+    lines.insert(at, vec![placeholder_span(b, y, size)]);
+}
+
+fn placeholder_span(b: &ChartBlock, y: f64, size: f64) -> Span {
+    Span {
+        text: b.placeholder.clone(),
+        x: b.x0,
+        y,
+        size,
+        advance: size,
+        word_advance: size,
+        is_bold: false,
+        is_italic: false,
+        is_underline: false,
+        is_vertical: false,
+    }
 }
 
 /// Reading order of two charts: side by side (their heights overlap) left to

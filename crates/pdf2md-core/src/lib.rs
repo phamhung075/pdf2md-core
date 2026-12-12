@@ -145,6 +145,12 @@ mod regression_tests_charts_guards;
 #[cfg(test)]
 mod regression_tests_chart_body_size;
 #[cfg(test)]
+mod regression_tests_bar_tables;
+#[cfg(test)]
+mod regression_tests_bar_tables_shapes;
+#[cfg(test)]
+mod regression_tests_bar_tables_guards;
+#[cfg(test)]
 mod regression_tests_wrapped_subheading;
 #[cfg(test)]
 mod regression_tests_annex_tables;

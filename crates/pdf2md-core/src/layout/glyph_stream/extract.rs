@@ -17,6 +17,8 @@ struct GlyphPrefix {
     cell_rects: Vec<(f64, f64, f64, f64)>,
     /// Every painted subpath's bounding box (chart plot recognition).
     ink: Vec<InkBox>,
+    /// Filled rectangles with their colours (labelled bar charts).
+    fills: Vec<FillRect>,
     vertical_up_chars: usize,
     vertical_down_chars: usize,
     page_height: f64,
@@ -69,6 +71,7 @@ fn extract_glyph_prefix(doc: &Document, page_id: ObjectId) -> Result<GlyphPrefix
         vertical_segs,
         cell_rects,
         ink,
+        fills,
         vertical_up_chars,
         vertical_down_chars,
     } = walk;
@@ -85,6 +88,7 @@ fn extract_glyph_prefix(doc: &Document, page_id: ObjectId) -> Result<GlyphPrefix
         vertical_segs,
         cell_rects,
         ink,
+        fills,
         vertical_up_chars,
         vertical_down_chars,
         page_height,
@@ -146,6 +150,7 @@ pub fn extract_page_glyphs(
         mut vertical_segs,
         mut cell_rects,
         mut ink,
+        fills,
         vertical_up_chars,
         vertical_down_chars,
         mut page_height,
@@ -274,7 +279,7 @@ pub fn extract_page_glyphs(
     // before table, heading and reading-order analysis (one placeholder line
     // keeps each chart's place) and come back as one block after rendering.
     let (mut lines, charts) = if detect_layout {
-        crate::layout::charts::split_charts(lines, &ink)
+        crate::layout::charts::split_charts(lines, &ink, &fills)
     } else {
         (lines, Vec::new())
     };

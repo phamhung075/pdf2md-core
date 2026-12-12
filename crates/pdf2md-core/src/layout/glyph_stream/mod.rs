@@ -36,6 +36,8 @@ mod overprint;
 use overprint::drop_offset_overprints;
 mod ink;
 pub use ink::InkBox;
+mod fills;
+pub use fills::{FillColour, FillRect};
 mod tracking;
 use tracking::*;
 mod word_spacing;
@@ -193,6 +195,8 @@ struct GlyphWalk {
     cell_rects: Vec<(f64, f64, f64, f64)>,
     /// Every painted subpath's device bounding box (see [`ink`]).
     ink: Vec<InkBox>,
+    /// Filled rectangles with their colours (see [`fills`]).
+    fills: Vec<FillRect>,
     vertical_up_chars: usize,
     vertical_down_chars: usize,
 }
@@ -243,3 +247,5 @@ mod span_api_tests;
 mod type3_metrics_tests;
 #[cfg(test)]
 mod upright_tests;
+#[cfg(test)]
+mod fills_tests;
