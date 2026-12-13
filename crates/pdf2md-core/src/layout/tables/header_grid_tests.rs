@@ -401,3 +401,59 @@ fn close_set_negatives_and_markers_in_a_later_part_still_join_the_table() {
     assert_eq!((out[0].start, out[0].end), (0, 7));
     assert_eq!(out[0].rows[6][..3].to_vec(), strs(&["Delta", "–233,617", "–150,680"]));
 }
+
+/// Header cells of a four-column grid (label, definition, count, total)
+/// whose body is unruled text set against the drawn column edges.
+fn definition_rects() -> Vec<CellRect> {
+    [90.0, 233.0, 377.0, 449.0, 521.0].windows(2).map(|e| (e[0], 640.0, e[1], 660.0)).collect()
+}
+
+/// A label that runs out half an em before the definition column, whose
+/// definition starts on that column's text edge (234), as every other row's
+/// definition does: two cells, not one run of text across the column edge.
+#[test]
+fn a_cell_starting_on_its_column_text_edge_is_not_text_running_across() {
+    let lines = vec![
+        vec![span("Portfolio", 140.0, 650.0), span("Definition", 290.0, 650.0), span("Number", 400.0, 650.0), span("Total", 470.0, 650.0)],
+        [prose(97.0, 630.0, "Regional banking"), prose(234.0, 630.0, "Total assets between"), right_aligned(630.0, &[("105*", 420.0), ("2.9", 490.0)])].concat(),
+        [prose(104.0, 616.0, "State member banks"), prose(234.5, 616.0, "SMBs within RBO"), right_aligned(616.0, &[("42", 420.0), ("1.1", 490.0)])].concat(),
+        [vec![span("savings and loan", 170.9, 602.0)], prose(234.0, 602.0, "SLHCs primarily"), right_aligned(602.0, &[("5", 420.0), ("0.5", 490.0)])].concat(),
+        [prose(97.0, 592.0, "holding companies"), prose(234.2, 592.0, "activities")].concat(),
+    ];
+    let out = apply_header_grid_model(&lines, vec![generic_hit(1, 4, 4)], &definition_rects(), &[], true);
+    assert_eq!(out.len(), 1);
+    assert_eq!(out[0].rows[3], strs(&["savings and loan", "SLHCs primarily", "5", "0.5"]), "{:?}", out[0].rows);
+    assert_eq!(out[0].rows[4], strs(&["holding companies", "activities", "", ""]));
+}
+
+/// A note running across the columns whose word after the edge does not start
+/// on the column's text edge stays one cell.
+#[test]
+fn text_crossing_off_the_column_text_edge_stays_one_cell() {
+    let lines = vec![
+        vec![span("Portfolio", 140.0, 650.0), span("Definition", 290.0, 650.0), span("Number", 400.0, 650.0), span("Total", 470.0, 650.0)],
+        [prose(97.0, 630.0, "Regional banking"), prose(234.0, 630.0, "Total assets between"), right_aligned(630.0, &[("105*", 420.0), ("2.9", 490.0)])].concat(),
+        [prose(104.0, 616.0, "State member banks"), prose(234.5, 616.0, "SMBs within RBO"), right_aligned(616.0, &[("42", 420.0), ("1.1", 490.0)])].concat(),
+        [vec![span("savings and loan", 172.9, 602.0)], prose(237.0, 602.0, "SLHCs primarily"), right_aligned(602.0, &[("5", 420.0), ("0.5", 490.0)])].concat(),
+        [prose(97.0, 592.0, "holding companies"), prose(234.2, 592.0, "activities")].concat(),
+    ];
+    let out = apply_header_grid_model(&lines, vec![generic_hit(1, 4, 4)], &definition_rects(), &[], true);
+    assert_eq!(out.len(), 1);
+    assert_eq!(out[0].rows[3], strs(&["savings and loan SLHCs primarily", "", "5", "0.5"]), "{:?}", out[0].rows);
+}
+
+/// One other line starting where the crossing word starts is no text edge:
+/// the edge is a start the column's lines share.
+#[test]
+fn one_line_starting_there_is_no_column_text_edge() {
+    let lines = vec![
+        vec![span("Portfolio", 140.0, 650.0), span("Definition", 290.0, 650.0), span("Number", 400.0, 650.0), span("Total", 470.0, 650.0)],
+        [prose(97.0, 630.0, "Regional banking"), prose(234.0, 630.0, "Total assets between"), right_aligned(630.0, &[("105*", 420.0), ("2.9", 490.0)])].concat(),
+        [prose(104.0, 616.0, "State member banks"), prose(234.5, 616.0, "SMBs within RBO"), right_aligned(616.0, &[("42", 420.0), ("1.1", 490.0)])].concat(),
+        [vec![span("savings and loan", 172.9, 602.0)], prose(237.0, 602.0, "SLHCs primarily"), right_aligned(602.0, &[("5", 420.0), ("0.5", 490.0)])].concat(),
+        [prose(97.0, 592.0, "holding companies"), prose(237.0, 592.0, "activities")].concat(),
+    ];
+    let out = apply_header_grid_model(&lines, vec![generic_hit(1, 4, 4)], &definition_rects(), &[], true);
+    assert_eq!(out.len(), 1);
+    assert_eq!(out[0].rows[3], strs(&["savings and loan SLHCs primarily", "", "5", "0.5"]), "{:?}", out[0].rows);
+}

@@ -244,6 +244,8 @@ mod tests_part3;
 #[cfg(test)]
 mod span_api_tests;
 #[cfg(test)]
+mod star_note_render_tests;
+#[cfg(test)]
 mod type3_metrics_tests;
 #[cfg(test)]
 mod upright_tests;

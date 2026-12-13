@@ -48,6 +48,8 @@ pub use rulers::{find_gap_tables, find_tables, scan_aligned_grids, table_rulers,
 mod groups;
 mod note_rows;
 mod stacked_group;
+mod star_notes;
+pub use star_notes::escape_star_notes;
 mod overlap_merge;
 mod value_cells;
 pub(crate) mod value_marks;

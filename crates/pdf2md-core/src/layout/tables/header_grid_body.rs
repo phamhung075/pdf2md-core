@@ -25,6 +25,9 @@ const MIN_SUBCOLUMN_CELLS: usize = 2;
 /// Two words of running text are at most this many em apart (word spacing,
 /// stretched by justification).
 const MAX_WORD_GAP_EM: f64 = 0.6;
+/// A header cell's text edge is a run start shared by at least this many
+/// body lines (within [`EDGE_TOL_PT`]).
+const MIN_TEXT_EDGE_LINES: usize = 2;
 
 /// Sub-column intervals under one header cell, left to right.
 pub(super) type LeafColumns = Vec<(f64, f64)>;
@@ -150,16 +153,57 @@ fn push_text(cell: &mut String, text: &str) {
     cell.push_str(text);
 }
 
+/// The start of every run of the body lines, per header cell.
+fn run_starts(lines: &[Vec<Span>], body: &[usize], grid: &HeaderGrid) -> Vec<Vec<f64>> {
+    let mut starts = vec![Vec::new(); grid.leaves.len()];
+    for &i in body {
+        for w in word_runs(&lines[i]).iter().filter_map(|r| r.first()) {
+            starts[word_leaf(grid, w)].push(w.x0);
+        }
+    }
+    starts
+}
+
+/// Does `w` start on its header cell's text edge: where the runs of at least
+/// [`MIN_TEXT_EDGE_LINES`] body lines start?
+fn on_text_edge(w: &WordTok, grid: &HeaderGrid, starts: &[Vec<f64>]) -> bool {
+    starts[word_leaf(grid, w)].iter().filter(|&&x| (x - w.x0).abs() <= EDGE_TOL_PT).count() >= MIN_TEXT_EDGE_LINES
+}
+
+/// `run` cut before each word after its first that starts on its header
+/// cell's text edge: a label running out closer than a word space to the next
+/// column's text is a cell of its own, not text running across the column
+/// edge. (A cut inside one header cell changes nothing: both parts land in
+/// that cell.)
+fn split_at_text_edges(run: Vec<WordTok>, grid: &HeaderGrid, starts: &[Vec<f64>]) -> Vec<Vec<WordTok>> {
+    let mut out: Vec<Vec<WordTok>> = Vec::new();
+    for w in run {
+        let opens = !out.is_empty() && on_text_edge(&w, grid, starts);
+        match out.last_mut() {
+            Some(r) if !opens => r.push(w),
+            _ => out.push(vec![w]),
+        }
+    }
+    out
+}
+
 /// One body line as one output row. A run of text crossing column edges is
 /// one cell in the first column it covers (the engine's colspan form).
-fn line_row(line: &[Span], grid: &HeaderGrid, cols: &[LeafColumns], col_base: &[usize], ncols: usize) -> Vec<String> {
+fn line_row(
+    line: &[Span],
+    grid: &HeaderGrid,
+    cols: &[LeafColumns],
+    col_base: &[usize],
+    ncols: usize,
+    starts: &[Vec<f64>],
+) -> Vec<String> {
     let mut row = vec![String::new(); ncols];
     let column = |w: &WordTok| {
         let leaf = word_leaf(grid, w);
         col_base[leaf] + sub_column(&cols[leaf], 0.5 * (w.x0 + w.x1))
     };
     let size = line_size(line);
-    for run in word_runs(line) {
+    for run in word_runs(line).into_iter().flat_map(|r| split_at_text_edges(r, grid, starts)) {
         if spans_columns(&run, grid, size) {
             let text: Vec<&str> = run.iter().map(|w| w.text.as_str()).collect();
             push_text(&mut row[column(&run[0])], &text.join(" "));
@@ -223,6 +267,7 @@ pub(super) fn body_rows(
     rules: &[(f64, f64, f64)],
 ) -> Vec<Vec<String>> {
     let ys = row_rule_ys(rules, grid);
+    let starts = run_starts(lines, body, grid);
     let band_of = |i: usize| -> Option<usize> {
         if ys.len() < MIN_ROW_RULES {
             return None;
@@ -239,7 +284,7 @@ pub(super) fn body_rows(
             n += 1;
         }
         let rows: Vec<Vec<String>> =
-            body[k..k + n].iter().map(|&i| line_row(&lines[i], grid, cols, col_base, ncols)).collect();
+            body[k..k + n].iter().map(|&i| line_row(&lines[i], grid, cols, col_base, ncols, &starts)).collect();
         if rows.len() > 1 && !rows_collide(&rows) {
             let mut joined = vec![String::new(); ncols];
             for row in &rows {

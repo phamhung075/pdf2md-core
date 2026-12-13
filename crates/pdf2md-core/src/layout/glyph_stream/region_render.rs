@@ -288,6 +288,9 @@ fn render_region(ctx: &RegionCtx, lines: &mut Vec<Vec<Span>>, prose_column: bool
     } else {
         hits
     };
+    // A lone `*` note under a table that stars its values keeps its mark
+    // instead of turning into a list bullet.
+    crate::layout::tables::escape_star_notes(lines, &hits);
     // Underline: match collected thin horizontal rules to spans, skipping any
     // visual line already claimed by a recovered table (whose row borders are
     // the same sort of thin rule).
