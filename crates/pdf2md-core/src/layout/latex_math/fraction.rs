@@ -213,8 +213,9 @@ const MAX_CODE_CAPITALS: usize = 3;
 /// Currency signs: an amount is a value label, never a fraction side, and a
 /// raw `$` inside `$...$` breaks the LaTeX.
 const CURRENCY_SIGNS: [char; 5] = ['$', '€', '£', '¥', '¢'];
-/// Non-digit characters a printed map value may carry ("8.5%", "-3", "1,204").
-const VALUE_MARKS: [char; 4] = ['.', ',', '%', '-'];
+/// Non-digit characters a printed map value may carry ("8.5%", "-3", "1,204"),
+/// including the typeset minus signs (en dash, U+2212) of "–2.5".
+const VALUE_MARKS: [char; 6] = ['.', ',', '%', '-', '–', '−'];
 /// Symbols a statistical map prints in place of a value: "—" not available,
 /// "‡" reporting standards not met.
 const NO_DATA_MARKS: [char; 2] = ['—', '‡'];
@@ -230,11 +231,16 @@ fn is_region_code(text: &str) -> bool {
     (MIN_CODE_CAPITALS..=MAX_CODE_CAPITALS).contains(&t.chars().count()) && t.chars().all(|c| c.is_ascii_uppercase())
 }
 
+/// A symbol printed in place of a value ([`NO_DATA_MARKS`]).
+fn is_no_data_mark(text: &str) -> bool {
+    NO_DATA_MARKS.iter().any(|m| text.trim().chars().eq(std::iter::once(*m)))
+}
+
 /// A printed value: digits plus decimal, grouping, percent and sign marks
 /// only (currency is caught by [`holds_currency`]), or a no-data symbol.
 fn is_plain_value(text: &str) -> bool {
     let t = text.trim();
-    NO_DATA_MARKS.iter().any(|m| t.chars().eq(std::iter::once(*m)))
+    is_no_data_mark(t)
         || t.chars().all(|c| c.is_ascii_digit() || VALUE_MARKS.contains(&c))
 }
 
@@ -252,16 +258,55 @@ pub(super) fn is_map_label(num: &str, den: &str) -> bool {
 
 /// True when `text` is two or more separate printed values ("64 64",
 /// "55 46"): a chart's data labels sharing a baseline. One side of a bar-less
-/// fraction is one term; two values side by side are two data points.
+/// fraction is one term; two values side by side are two data points. Each
+/// token must be a figure or a no-data mark: a lone sign ("3 − 1") is a
+/// binary operator, so its side is one term.
 fn is_value_row(text: &str) -> bool {
     let mut values = 0usize;
     for token in text.split_whitespace() {
-        if !is_plain_value(token) {
+        if !(is_figure(token) || is_no_data_mark(token)) {
             return false;
         }
         values += 1;
     }
     values >= 2
+}
+
+/// How far (as a multiple of the stack's own baseline gap) the next number of
+/// a value column may sit above the numerator or below the denominator. Bar
+/// labels step at the bar pitch, which varies with grouped bars (0.7x-1.2x
+/// measured); a later line of text sits further off.
+const COLUMN_PITCH_RATIO: f64 = 1.5;
+
+/// A printed figure: a plain value holding at least one digit.
+fn is_figure(text: &str) -> bool {
+    is_plain_value(text) && text.chars().any(|c| c.is_ascii_digit())
+}
+
+/// True when the number-over-number stack `stream[i]` over `stream[j]` is two
+/// entries of a column of values: a third figure overlaps the column and sits
+/// just above the numerator or just below the denominator. A bar chart prints
+/// each bar's value at its end or inside it, one bar pitch apart, so two of
+/// them can be centred over each other by chance ("–2.5" over "–2.4"); a
+/// fraction is not part of a column of numbers.
+fn in_value_column(stream: &[Vec<Span>], i: usize, j: usize, n_text: &str, d_text: &str) -> bool {
+    if !is_figure(n_text) || !is_figure(d_text) {
+        return false;
+    }
+    let (np, dp) = (line_profile(&stream[i]), line_profile(&stream[j]));
+    let reach = COLUMN_PITCH_RATIO * (np.baseline - dp.baseline);
+    let (nx0, _, nx1, _) = line_bbox(&stream[i]);
+    let (dx0, _, dx1, _) = line_bbox(&stream[j]);
+    stream.iter().enumerate().any(|(k, line)| {
+        if k == i || k == j || line.is_empty() || !is_figure(&render_cell_plain(line)) {
+            return false;
+        }
+        let (kx0, _, kx1, _) = line_bbox(line);
+        let y = line_profile(line).baseline;
+        let above = y > np.baseline && y - np.baseline <= reach && overlap(kx0, kx1, nx0, nx1) > 0.0;
+        let below = y < dp.baseline && dp.baseline - y <= reach && overlap(kx0, kx1, dx0, dx1) > 0.0;
+        above || below
+    })
 }
 
 /// Detect a built-up fraction WITHOUT an explicit rule, as a stacked pair of
@@ -328,6 +373,9 @@ pub(super) fn detect_stacked_fractions(stream: &[Vec<Span>]) -> Vec<FractionHit>
             continue;
         }
         if overlap(nx0, nx1, dx0, dx1) < 0.4 * (nx1 - nx0).min(dx1 - dx0).max(0.1) {
+            continue;
+        }
+        if in_value_column(stream, i, j, &n_text, &d_text) {
             continue;
         }
         hits.push(FractionHit {

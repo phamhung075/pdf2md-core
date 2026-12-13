@@ -241,3 +241,38 @@ fn a_data_label_row_over_a_chart_line_is_not_a_fraction_numerator() {
     let hits = detect_fractions(&[num, den], &bars);
     assert!(hits.is_empty(), "data labels over a chart line became a fraction: {hits:?}");
 }
+
+/// Numerators with a spaced binary minus: ASCII hyphen, U+2212 (the typeset
+/// math minus) and an en dash. The lone sign token is an operator, not a
+/// printed value, so the side is one term and not a row of values.
+const SPACED_MINUS_NUMERATORS: [&str; 3] = ["3 - 1", "3 − 1", "1 – 2"];
+
+#[test]
+fn a_spaced_minus_numerator_stays_a_ruled_fraction() {
+    for num in SPACED_MINUS_NUMERATORS {
+        let hits = ruled(num, "2");
+        assert_eq!(hits.len(), 1, "{num} over a rule over 2 lost its fraction: {hits:?}");
+        assert_eq!(hits[0].expr.to_latex(), format!(r"\frac{{{num}}}{{2}}"));
+    }
+}
+
+#[test]
+fn a_spaced_minus_numerator_stays_a_barless_fraction() {
+    for num in SPACED_MINUS_NUMERATORS {
+        let hits = detect_stacked_fractions(&label(num, "2", 200.0));
+        assert_eq!(hits.len(), 1, "{num} over 2 lost its fraction: {hits:?}");
+    }
+}
+
+#[test]
+fn a_row_holding_a_no_data_mark_is_still_a_row_of_values() {
+    // "64 —": a value and a "not available" mark side by side are two data
+    // points, like "64 64".
+    let num = vec![span("66", 200.0, 500.0)];
+    let den = vec![span("64", 196.0, 500.0 - LABEL_PITCH), span("—", 206.0, 500.0 - LABEL_PITCH)];
+    let hits = detect_stacked_fractions(&[num.clone(), den.clone()]);
+    assert!(hits.is_empty(), "a value row with a no-data mark became a fraction: {hits:?}");
+    let bars: Vec<RuleSeg> = vec![(500.0 - LABEL_PITCH / 2.0, 185.0, 215.0)];
+    let hits = detect_fractions(&[num, den], &bars);
+    assert!(hits.is_empty(), "a value row with a no-data mark became a fraction bar: {hits:?}");
+}

@@ -236,3 +236,5 @@ pub struct ScriptHit {
 mod tests;
 #[cfg(test)]
 mod tests_labels;
+#[cfg(test)]
+mod tests_columns;
