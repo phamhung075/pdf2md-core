@@ -19,9 +19,11 @@
 
 mod caption;
 mod continuation;
+mod heading_code;
 mod title_block;
 
 use caption::{captions_differ, captions_same, last_caption};
+use heading_code::last_heading_code;
 pub(crate) use caption::caption_id;
 use title_block::{parallel_title, title_block};
 
@@ -56,6 +58,9 @@ struct OpenTable {
     /// Identifier of the caption ("3a") printed above the open table on its
     /// page, if any.
     caption: Option<String>,
+    /// Code heading ("f.101") printed above the open table on its page, if
+    /// any (see [`heading_code`]).
+    code: Option<String>,
     /// Title block printed right above the open table on its page (see
     /// [`title_block`]); empty when none.
     title: Vec<String>,
@@ -90,6 +95,8 @@ pub(crate) fn merge_continuation_tables(page_md: &mut [(u32, String)]) {
         // table than the open one's caption starts a new table, whatever its
         // header (see [`caption`]).
         let next_caption = last_caption(&pages[p][..first.start]);
+        // So does a code heading naming another table (see [`heading_code`]).
+        let next_code = last_heading_code(&pages[p][..first.start]);
         // A title block of its own above the next page's first table, parallel
         // to the open table's (see [`title_block`]), likewise starts a new table.
         let next_title = title_block(&pages[p][..first.start]);
@@ -102,6 +109,7 @@ pub(crate) fn merge_continuation_tables(page_md: &mut [(u32, String)]) {
                 if first.end >= first.start + TABLE_PREFIX_LINES
                     && headers_equal(&op.header, &pages[p][first.start])
                     && !captions_differ(op.caption.as_ref(), next_caption.as_ref())
+                    && !captions_differ(op.code.as_ref(), next_code.as_ref())
                     && !(parallel_title(&op.title, &next_title) && !captions_same(op.caption.as_ref(), next_caption.as_ref()))
                     && repeated_header_rows(&op.extra_header, &pages[p][first.start + TABLE_PREFIX_LINES..=first.end])
                         <= MAX_EXTRA_HEADER_ROWS =>
@@ -171,6 +179,7 @@ fn last_open_table(p: usize, lines: &[String], tables: &[TableSpan]) -> Option<O
         last_row: last.end,
         extra_header,
         caption: last_caption(&lines[from..last.start]),
+        code: last_heading_code(&lines[from..last.start]),
         title: title_block(&lines[from..last.start]),
     })
 }
@@ -298,3 +307,6 @@ mod tests;
 
 #[cfg(test)]
 mod title_block_tests;
+
+#[cfg(test)]
+mod heading_code_tests;

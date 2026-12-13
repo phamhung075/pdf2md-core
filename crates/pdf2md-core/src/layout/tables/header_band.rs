@@ -30,6 +30,9 @@ use crate::models::BoundingBox;
 #[path = "header_band_levels.rs"]
 mod levels;
 
+#[path = "header_band_flanks.rs"]
+mod flanks;
+
 /// A table needs at least this many columns.
 const MIN_COLS: usize = 3;
 /// A rule frames the table when it covers at least this fraction of the
@@ -398,8 +401,9 @@ fn with_band(lines: &[Vec<Span>], hits: &[TableHit], k: usize, rules: &[Rule], p
     }
     let cols = columns(lines, body_start..=hit.end)?;
     // Group rules inside the band state its levels; without them every band
-    // line is a header row.
-    let group_rules = levels::group_rules(pieces, bottom, top, &cols);
+    // line is a header row. A label set inside its group rule gets that rule.
+    let pieces = flanks::with_flanking_rules(&lines[band_start..body_start], &cols, pieces);
+    let group_rules = levels::group_rules(&pieces, bottom, top, &cols);
     let leveled = (!group_rules.is_empty()).then(|| levels::leveled_rows(&lines[band_start..body_start], &cols, &group_rules, math)).flatten();
     // A band the table already holds whole, or merged into fewer rows, is
     // rebuilt only for the levels its group rules state: the scan read it.
