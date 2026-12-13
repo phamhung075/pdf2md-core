@@ -248,9 +248,10 @@ pub(crate) fn split_side_by_side_charts(
         let Some(band) = band_at(lines, i, &frame) else {
             // Margin lines under a band (a signature set low, a folio) are
             // furniture, each read on its own: run together they would read
-            // as one paragraph.
+            // as one paragraph. A footnote's last line run on into the
+            // margin is no furniture (`foot`).
             let under_band = regions.iter().any(|r| matches!(r, PageRegion::Split { .. }));
-            if under_band && frame.in_margin(&lines[i]) {
+            if under_band && frame.foot(&lines[..i], &lines[i]) {
                 if !full.is_empty() {
                     regions.push(PageRegion::Full(std::mem::take(&mut full)));
                 }
@@ -261,15 +262,14 @@ pub(crate) fn split_side_by_side_charts(
             i += 1;
             continue;
         };
-        match band.halves {
-            Some((left, right)) => {
-                full.extend(band.tail);
-                if !full.is_empty() {
-                    regions.push(PageRegion::Full(std::mem::take(&mut full)));
-                }
-                regions.push(PageRegion::Split { left, right });
+        if band.rows.is_empty() {
+            full.extend(lines[i..band.end].iter().cloned());
+        } else {
+            full.extend(band.tail);
+            if !full.is_empty() {
+                regions.push(PageRegion::Full(std::mem::take(&mut full)));
             }
-            None => full.extend(lines[i..band.end].iter().cloned()),
+            regions.extend(band.rows.into_iter().map(|(left, right)| PageRegion::Split { left, right }));
         }
         i = band.end;
     }
@@ -312,8 +312,10 @@ struct Band {
     /// Left halves of the run's first lines that end the full-width paragraph
     /// above it: they are read with that paragraph, before the band.
     tail: Vec<Vec<Span>>,
-    /// The left and right regions, when the run is accepted as a band.
-    halves: Option<Halves>,
+    /// The left and right regions of each row of the band read one after the
+    /// other (one row but for a grid of panels); none when the run is not
+    /// accepted as a band.
+    rows: Vec<Halves>,
 }
 
 /// The run of lines starting at line `i` that share one gutter. `None` when
@@ -335,10 +337,7 @@ fn band_at(lines: &[Vec<Span>], i: usize, frame: &Frame) -> Option<Band> {
         free = next;
         end += 1;
     }
-    let (lo, hi) = free
-        .iter()
-        .copied()
-        .max_by(|a, b| (a.1 - a.0).partial_cmp(&(b.1 - b.0)).unwrap_or(std::cmp::Ordering::Equal))?;
+    let (lo, hi) = panels::gutter(&free, &lines[i..end], frame)?;
     let gx = 0.5 * (lo + hi);
     let end = tail::heading_tail_start(lines, i, end, gx, frame);
     let (left, right) = split_lines(&lines[i..end], gx);
@@ -347,16 +346,22 @@ fn band_at(lines: &[Vec<Span>], i: usize, frame: &Frame) -> Option<Band> {
         .filter_map(|l| side_baselines(l, gx))
         .collect();
     let height = lines[i].first().zip(lines[end - 1].first()).map_or(0.0, |(a, b)| a.y - b.y);
-    let accepted = height >= MIN_BAND_HEIGHT_EM * frame.body
-        && !table::heads_table(lines, i, end, &frame)
+    let framed = height >= MIN_BAND_HEIGHT_EM * frame.body && !table::heads_table(lines, i, end, &frame);
+    let columns = framed
         && left.len() >= MIN_SIDE_LINES
         && right.len() >= MIN_SIDE_LINES
         && ((columns::reads_as_prose_columns(&left, frame) && columns::reads_as_prose_columns(&right, frame))
             || (baselines_independent(&two_sided)
                 && !is_value_side(&left)
                 && !is_value_side(&right)));
-    if !accepted {
-        return Some(Band { end, tail: Vec::new(), halves: None });
+    // Figure panels side by side are regions of their own whatever their
+    // titles' baselines and line counts; lines that end the paragraph above
+    // them open no panel, so the band starts after them.
+    let panels = framed && !columns && panels::figure_panels(&left, &right, gx, frame);
+    let lead = if panels { panels::paragraph_lead(lines, i, end) } else { 0 };
+    if lead > 0 || !(columns || panels) {
+        let end = if lead > 0 { i + lead } else { end };
+        return Some(Band { end, tail: Vec::new(), rows: Vec::new() });
     }
     // Opening one-sided lines a block gap above their side (a running head,
     // a stray label) are read before the band, closing charts drawn across
@@ -365,7 +370,7 @@ fn band_at(lines: &[Vec<Span>], i: usize, frame: &Frame) -> Option<Band> {
     let (above, i, end) = (lines[i..head].to_vec(), head, tail::body_end(lines, head, end, gx, frame));
     // A full-width paragraph just above the band runs on into its left side:
     // those left halves belong to the paragraph, not to the left region.
-    let tail_len = if i > 0 && crosses(&lines[i - 1], gx) {
+    let tail_len = if !panels && i > 0 && crosses(&lines[i - 1], gx) {
         let mut k = 0;
         let mut prev: &[Span] = &lines[i - 1];
         while i + k < end && continues(prev, &lines[i + k]) {
@@ -384,11 +389,11 @@ fn band_at(lines: &[Vec<Span>], i: usize, frame: &Frame) -> Option<Band> {
     // lines under the band: they are read with that side, before the figure
     // when the prose is on the left.
     let Some((prose_left, n)) = run_on(lines, end, &left, &right, frame) else {
-        return Some(Band { end, tail, halves: Some((left, right)) });
+        return Some(Band { end, tail, rows: panels::rows(left, right, gx, panels, frame) });
     };
     let side = if prose_left { &mut left } else { &mut right };
     side.extend(lines[end..end + n].iter().cloned());
-    Some(Band { end: end + n, tail, halves: Some((left, right)) })
+    Some(Band { end: end + n, tail, rows: panels::rows(left, right, gx, panels, frame) })
 }
 
 /// Lines from `end` on that carry on the unfinished last paragraph of the one
@@ -477,6 +482,8 @@ fn baselines_independent(two_sided: &[(f64, f64)]) -> bool {
 mod tail;
 #[path = "side_by_side_columns.rs"]
 mod columns;
+#[path = "side_by_side_panels.rs"]
+mod panels;
 #[path = "side_by_side_table.rs"]
 mod table;
 
@@ -486,3 +493,6 @@ mod tests;
 #[cfg(test)]
 #[path = "side_by_side_band_tests.rs"]
 mod band_tests;
+#[cfg(test)]
+#[path = "side_by_side_panel_tests.rs"]
+mod panel_tests;

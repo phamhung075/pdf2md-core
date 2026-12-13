@@ -37,7 +37,8 @@ pub(super) fn heading_tail_start(lines: &[Vec<Span>], start: usize, end: usize, 
     let side = |l: &[Span]| line_inks(l).iter().map(|e| e.0 < gx).collect::<Vec<_>>();
     let one_sided = tail.iter().all(|l| !crosses(l, gx))
         && tail.iter().flat_map(|l| side(l)).collect::<std::collections::HashSet<_>>().len() == 1;
-    if tail.len() >= MIN_SIDE_LINES || !one_sided {
+    // A chart's placeholder is no heading: it closes its side's panel.
+    if tail.len() >= MIN_SIDE_LINES || !one_sided || tail.iter().any(|l| frame.chart_of(l).is_some()) {
         return end;
     }
     let (Some(above), Some(below)) = (gap(&lines[g - 1], &lines[g]), lines.get(end).and_then(|n| gap(&lines[end - 1], n)))
@@ -81,7 +82,7 @@ pub(super) fn body_start(lines: &[Vec<Span>], start: usize, end: usize, gx: f64,
         return start;
     };
     run.into_iter()
-        .take_while(|&k| k - start < MIN_SIDE_LINES - 1)
+        .take_while(|&k| k - start < MIN_SIDE_LINES - 1 && frame.chart_of(&lines[k]).is_none())
         .filter(|&k| detached(lines, k, end, left, gx, frame))
         .last()
         .map_or(start, |k| k + 1)
