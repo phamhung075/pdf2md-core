@@ -22,7 +22,7 @@
 use super::bar_labels::{category_labels, stray_values};
 use super::bar_ends::end_tables;
 use super::legend::{entries, series, Entry};
-use super::tokens::{tick_value, Tok};
+use super::tokens::{ink_start, tick_value, Tok};
 use crate::layout::glyph_stream::FillRect;
 use crate::layout::Span;
 
@@ -180,7 +180,9 @@ pub(super) fn cell(s: &str) -> String {
 }
 
 /// Tokens with every run of numbers drawn one span each (`5 4`, the values
-/// of two narrow segments set close) split into one token per number.
+/// of two narrow segments set close) split into one token per number, and a
+/// number padded with leading spaces starting where its first digit is drawn
+/// (see [`ink_start`]).
 fn split_numbers(toks: &[Tok], lines: &[Vec<Span>]) -> Vec<Tok> {
     let mut out = Vec::with_capacity(toks.len());
     for t in toks {
@@ -189,7 +191,13 @@ fn split_numbers(toks: &[Tok], lines: &[Vec<Span>]) -> Vec<Tok> {
         let words = t.text.split_whitespace().count();
         let numbers = parts.len() == words && words > 1 && parts.iter().all(|s| tick_value(s.text.trim()).is_some());
         if !numbers {
-            out.push(t.clone());
+            let mut t = t.clone();
+            // A number starts where its first digit is drawn, past any
+            // spaces padding its run.
+            if let (Some(first), Some(_)) = (parts.first(), tick_value(&t.text)) {
+                t.x0 = t.x0.max(ink_start(first));
+            }
+            out.push(t);
             continue;
         }
         for (k, s) in spans.iter().enumerate().filter(|(_, s)| !s.text.trim().is_empty()) {

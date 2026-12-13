@@ -18,6 +18,7 @@
 mod axis;
 mod bar_ends;
 mod bar_ends_parts;
+mod bar_groups;
 mod bar_labels;
 mod bars;
 mod compose;

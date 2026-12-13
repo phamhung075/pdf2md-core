@@ -20,8 +20,13 @@
 //! values (equal marks are not bars); every cluster has a category label and
 //! no label is left without a cluster. A bar with no value leaves its cell
 //! empty. Charts on a value axis keep their chart text (see `split_charts`).
+//!
+//! Clustered horizontal bars may sit under group headings, each a row of its
+//! own with empty cells ([`super::bar_groups`]): runs of clusters on one
+//! baseline, a heading's slot apart, are tried as one chart first.
 
 use super::bar_ends_parts::{corner_unit, groups, scaled, Geometry};
+use super::bar_groups::{headings, Plot, WIDE_GAP_BARS};
 use super::bar_labels::{category_labels, orphan_label};
 use super::bars::{cell, Band, BarTable};
 use super::legend::{series, Entry};
@@ -32,7 +37,11 @@ use crate::layout::glyph_stream::FillRect;
 /// points.
 const EDGE_TOL_PT: f64 = 0.75;
 /// Consecutive bars of one chart are at most this many bar thicknesses apart.
-const BAND_GAP_MAX: f64 = 2.5;
+const BAND_GAP_MAX: f64 = WIDE_GAP_BARS;
+/// Runs of bars on one baseline at most this many bar thicknesses apart may
+/// be one chart with a group heading between them (a bound on the work: the
+/// heading's slot itself is checked in [`super::bar_groups`]).
+const HEADING_GAP_MAX: f64 = 8.0;
 /// A chart has at least this many categories.
 const MIN_CATEGORIES: usize = 2;
 /// A value starts at most this many em of its size past its bar's end.
@@ -63,8 +72,9 @@ fn tok_at(t: &Tok, horizontal: bool) -> (f64, f64) {
 }
 
 /// Runs of bars on one baseline, of one thickness, side by side in reading
-/// order (top-down rows, left-to-right columns).
-fn runs(cands: &[usize], fills: &[FillRect], horizontal: bool) -> Vec<Vec<usize>> {
+/// order (top-down rows, left-to-right columns), as chains of runs a heading's
+/// gap apart.
+fn runs(cands: &[usize], fills: &[FillRect], horizontal: bool) -> Vec<Vec<Vec<usize>>> {
     let key = |i: usize| {
         let ((l0, _), (c0, c1)) = along(&fills[i], horizontal);
         (l0, c1 - c0)
@@ -90,20 +100,31 @@ fn runs(cands: &[usize], fills: &[FillRect], horizontal: bool) -> Vec<Vec<usize>
         } else {
             set.sort_by(|a, b| cross(a).0.total_cmp(&cross(b).0));
         }
+        let mut chain: Vec<Vec<usize>> = Vec::new();
         let mut run: Vec<usize> = Vec::new();
         for i in set {
             if let Some(&p) = run.last() {
                 let gap = if horizontal { cross(&p).0 - cross(&i).1 } else { cross(&i).0 - cross(&p).1 };
                 if gap > BAND_GAP_MAX * thick {
-                    out.push(std::mem::take(&mut run));
+                    close(&mut out, &mut chain, std::mem::take(&mut run), gap <= HEADING_GAP_MAX * thick);
                 }
             }
             run.push(i);
         }
-        out.push(run);
+        close(&mut out, &mut chain, run, false);
     }
-    out.retain(|r| r.len() >= MIN_CATEGORIES);
     out
+}
+
+/// Ends `run`: onto `chain` (a run too short for a chart is left out), which
+/// goes on to the next run when `joins`.
+fn close(out: &mut Vec<Vec<Vec<usize>>>, chain: &mut Vec<Vec<usize>>, run: Vec<usize>, joins: bool) {
+    if run.len() >= MIN_CATEGORIES {
+        chain.push(run);
+    }
+    if !joins && !chain.is_empty() {
+        out.push(std::mem::take(chain));
+    }
 }
 
 /// Every end-labelled bar chart on the page, as a table.
@@ -125,9 +146,19 @@ pub(super) fn end_tables(toks: &[Tok], fills: &[FillRect], legend: &[Entry]) -> 
     }
     let mut out: Vec<BarTable> = Vec::new();
     for horizontal in [true, false] {
-        for run in runs(&cands, fills, horizontal) {
-            let geo = Geometry { toks, fills, horizontal };
-            out.extend(table(&geo, &run, &numbers, &names, legend));
+        let geo = Geometry { toks, fills, horizontal };
+        for chain in runs(&cands, fills, horizontal) {
+            // Runs a heading apart: one chart of several groups, if every
+            // piece maps; else each run on its own.
+            if horizontal && chain.len() > 1 {
+                if let Some(t) = table(&geo, &chain.concat(), &numbers, &names, legend) {
+                    out.push(t);
+                    continue;
+                }
+            }
+            for run in &chain {
+                out.extend(table(&geo, run, &numbers, &names, legend));
+            }
         }
     }
     out
@@ -174,6 +205,16 @@ fn table(geo: &Geometry, run: &[usize], numbers: &[usize], names: &[usize], lege
     if numbers.iter().any(|i| free(i) && !used.contains(i) && on_plot(&toks[*i])) {
         return None;
     }
+    // Nor, beside horizontal bars, a run starting on the plot with a number
+    // glued to other text (`5.2  6.9`, a value after a number hidden in its
+    // bar): its bar would read as having no value. (Over columns the plot's
+    // reach takes in the chart's title.)
+    let glued = |(i, t): (usize, &Tok)| {
+        free(&i) && t.x0 >= base && tick_value(&t.text).is_none() && t.text.contains(|c: char| c.is_ascii_digit()) && on_plot(t)
+    };
+    if horizontal && toks.iter().enumerate().any(glued) {
+        return None;
+    }
     if !scaled(geo, run, &values) {
         return None;
     }
@@ -190,18 +231,35 @@ fn table(geo: &Geometry, run: &[usize], numbers: &[usize], names: &[usize], lege
             Band { x0: fold(|r| r.x0, true), y0: fold(|r| r.y0, true), x1: fold(|r| r.x1, false), y1: fold(|r| r.y1, false), segs }
         })
         .collect();
-    let labels = category_labels(&bands, horizontal, toks, &used, names, em)?;
-    let mut taken: Vec<usize> = used.iter().chain(labels.iter().flatten()).copied().collect();
-    if orphan_label(&bands, horizontal, toks, &[taken.as_slice(), names].concat(), em) {
+    // Group headings, over horizontal bars.
+    let heads = if horizontal {
+        let swatches: Vec<usize> = legend.iter().map(|e| e.swatch).collect();
+        let taken = [used.as_slice(), names].concat();
+        let thick = along(&fills[run[0]], true).1;
+        let plot = Plot { toks, fills, taken: &taken, swatches: &swatches, left: base, reach, thick: thick.1 - thick.0, em };
+        headings(&plot, &bands)?
+    } else {
+        Vec::new()
+    };
+    // A bar-less label over a single series stays a doubt (a heading, or a
+    // category drawn with no bar).
+    if colours.len() == 1 && !heads.is_empty() {
         return None;
     }
+    let head_toks: Vec<usize> = heads.iter().flat_map(|(_, h)| h.iter().copied()).collect();
+    let labels = category_labels(&bands, horizontal, toks, &[used.as_slice(), &head_toks].concat(), names, em)?;
+    let mut taken: Vec<usize> = used.iter().chain(labels.iter().flatten()).copied().collect();
+    if orphan_label(&bands, horizontal, toks, &[taken.as_slice(), names].concat(), &head_toks, em) {
+        return None;
+    }
+    taken.extend(&head_toks);
     let mut extent = bands.iter().fold((f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY), |a, b| {
         (a.0.min(b.x0), a.1.min(b.y0), a.2.max(b.x1), a.3.max(b.y1))
     });
     for tok in taken.iter().map(|&t| &toks[t]) {
         extent = (extent.0.min(tok.x0), extent.1.min(tok.bottom()), extent.2.max(tok.x1), extent.3.max(tok.top()));
     }
-    let (heads, order, zone) = if colours.len() == 1 {
+    let (series_heads, order, zone) = if colours.len() == 1 {
         let unit = corner_unit(geo, run, &values, &[taken.as_slice(), names].concat());
         let mut zone = extent;
         if let Some(u) = unit {
@@ -217,27 +275,32 @@ fn table(geo: &Geometry, run: &[usize], numbers: &[usize], names: &[usize], lege
         taken.extend(series.iter().flat_map(|e| e.names.iter().copied()));
         (series.iter().map(|e| cell(&e.name(toks))).collect(), order, zone)
     };
-    Some(assemble(toks, &clusters, &labels, &values, &heads, &order, zone, &taken))
+    let rows = Rows { clusters: &clusters, labels: &labels, values: &values, heads: &heads };
+    Some(assemble(toks, &rows, &series_heads, &order, zone, &taken))
+}
+
+/// A chart's rows: each cluster (indices into the run) with its label tokens
+/// and each bar's value, and the group headings `(cluster after, tokens)`.
+struct Rows<'a> {
+    clusters: &'a [Vec<usize>],
+    labels: &'a [Vec<usize>],
+    values: &'a [Option<usize>],
+    heads: &'a [(usize, Vec<usize>)],
 }
 
 /// The table's markdown and extent.
-#[allow(clippy::too_many_arguments)]
-fn assemble(
-    toks: &[Tok],
-    clusters: &[Vec<usize>],
-    labels: &[Vec<usize>],
-    values: &[Option<usize>],
-    heads: &[String],
-    order: &[usize],
-    zone: (f64, f64, f64, f64),
-    taken: &[usize],
-) -> BarTable {
+fn assemble(toks: &[Tok], rows: &Rows, heads: &[String], order: &[usize], zone: (f64, f64, f64, f64), taken: &[usize]) -> BarTable {
     let mut lines = vec![
         format!("| |{}", heads.iter().map(|h| format!(" {h} |")).collect::<String>()),
         format!("| --- |{}", " --- |".repeat(heads.len())),
     ];
-    for (c, label) in clusters.iter().zip(labels) {
-        let text = label.iter().map(|&t| toks[t].text.trim()).collect::<Vec<_>>().join(" ");
+    let text = |line: &[usize]| line.iter().map(|&t| toks[t].text.trim()).collect::<Vec<_>>().join(" ");
+    let values = rows.values;
+    for (k, (c, label)) in rows.clusters.iter().zip(rows.labels).enumerate() {
+        for (_, head) in rows.heads.iter().filter(|(at, _)| *at == k) {
+            lines.push(format!("| {} |{}", cell(&text(head)), " |".repeat(heads.len())));
+        }
+        let text = text(label);
         let cells: String = order
             .iter()
             .map(|&slot| format!(" {} |", values[c[slot]].map(|t| cell(&toks[t].text)).unwrap_or_default()))

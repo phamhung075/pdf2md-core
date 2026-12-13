@@ -74,7 +74,7 @@ pub(super) fn category_labels(
             let t = &toks[i];
             let k = nearest(bars, true, t.cy(), reach);
             match k {
-                Some(k) if t.x1 <= left + EDGE_TOL_PT && t.x1 >= left - LABEL_GAP_EM * em => labels[k].push(i),
+                Some(k) if in_label_column(t, left, em) => labels[k].push(i),
                 Some(_) => rest.push(i),
                 None => {}
             }
@@ -125,21 +125,26 @@ pub(super) fn stray_values(bars: &[Band], horizontal: bool, toks: &[Tok], used: 
     })
 }
 
+/// Whether `t` sits in the label column of horizontal bars starting at `left`.
+pub(super) fn in_label_column(t: &Tok, left: f64, em: f64) -> bool {
+    t.x1 <= left + EDGE_TOL_PT && t.x1 >= left - LABEL_GAP_EM * em
+}
+
 /// Whether a token free of the chart (`taken` are its values, labels and
 /// legend names) sits where a category label would: in the label column of
-/// horizontal bars within a pitch of the first or last bar (a group heading
-/// with no bar of its own), or in the first label line under columns, up to a
-/// pitch past the first or last column (a category drawn with no column).
-/// Such a label belongs to no bar, and the chart is not read.
-pub(super) fn orphan_label(bars: &[Band], horizontal: bool, toks: &[Tok], taken: &[usize], em: f64) -> bool {
+/// horizontal bars within a pitch of the first or last bar or of a group
+/// heading in `heads` (a line with no bar of its own), or in the first label
+/// line under columns, up to a pitch past the first or last column (a
+/// category drawn with no column). Such a label belongs to no bar, and the
+/// chart is not read.
+pub(super) fn orphan_label(bars: &[Band], horizontal: bool, toks: &[Tok], taken: &[usize], heads: &[usize], em: f64) -> bool {
     let reach = ORPHAN_REACH_PITCH * pitch(bars, horizontal);
-    let free = toks.iter().enumerate().filter(|(i, _)| !taken.contains(i)).map(|(_, t)| t);
+    let free = toks.iter().enumerate().filter(|(i, _)| !taken.contains(i) && !heads.contains(i)).map(|(_, t)| t);
     if horizontal {
         let left = bars.iter().map(|b| b.x0).fold(f64::INFINITY, f64::min);
         let (lo, hi) = bars.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |a, b| (a.0.min(b.y0), a.1.max(b.y1)));
-        free.into_iter().any(|t| {
-            t.x1 <= left + EDGE_TOL_PT && t.x1 >= left - LABEL_GAP_EM * em && t.cy() >= lo - reach && t.cy() <= hi + reach
-        })
+        let (lo, hi) = heads.iter().map(|&i| &toks[i]).fold((lo, hi), |a, t| (a.0.min(t.bottom()), a.1.max(t.top())));
+        free.into_iter().any(|t| in_label_column(t, left, em) && t.cy() >= lo - reach && t.cy() <= hi + reach)
     } else {
         let bottom = bars.iter().map(|b| b.y0).fold(f64::INFINITY, f64::min);
         let (lo, hi) = bars.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |a, b| (a.0.min(b.x0), a.1.max(b.x1)));

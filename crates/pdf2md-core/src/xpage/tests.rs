@@ -405,3 +405,20 @@ fn caption_identifiers_read_every_parenthesised_continuation_cue() {
         assert_eq!(caption::caption_id(line).as_deref(), id, "{line}");
     }
 }
+
+/// A chart read as a table sits under its figure caption ("Figure 4."), and
+/// two charts on consecutive pages often share their series header
+/// (`| | 2023 | 2022 |`). A figure caption naming another figure above the
+/// next page's first table starts a new table.
+#[test]
+fn next_page_table_under_a_new_figure_caption_is_not_merged() {
+    for (first, second) in [("Figure 4.", "Figure 5."), ("**Figure 2. Uninsured rate**", "Figure 3b. Coverage")] {
+        let pages = vec![
+            page(1, &format!("{first}\n## Rate by group\n\n| | 2023 | 2022 |\n| --- | --- | --- |\n| a1 | 1.0 | 2.0 |\n\nSource: survey.\n")),
+            page(2, &format!("{second}\n## Rate by age\n\n| | 2023 | 2022 |\n| --- | --- | --- |\n| b1 | 3.0 | 4.0 |\n")),
+        ];
+        let md = run(&pages);
+        assert_eq!(count_table_headers(&md, "| | 2023 | 2022 |"), 2, "{first} -> {second}: {md}");
+        assert!(md.find("| b1 |").expect("row kept") > md.find(second).expect("caption kept"), "row moved above its caption:\n{md}");
+    }
+}

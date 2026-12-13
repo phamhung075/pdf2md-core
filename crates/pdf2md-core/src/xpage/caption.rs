@@ -15,6 +15,9 @@ use super::continuation::is_cue_word;
 
 /// The word a table caption opens with.
 const CAPTION_WORD: &str = "table";
+/// The word a figure caption opens with (a chart read as a table sits under
+/// it).
+const FIGURE_WORD: &str = "figure";
 /// Words that may qualify the caption word ("Appendix Table A.").
 const CAPTION_QUALIFIERS: [&str; 4] = ["appendix", "annex", "supplementary", "supplemental"];
 /// Punctuation that may follow the identifier ("Table 3c.", "Table A-4:").
@@ -42,6 +45,17 @@ const MARKUP: [char; 4] = ['#', '*', '_', ' '];
 /// word may follow a qualifier ("Appendix Table A."), and an identifier is a
 /// number or a single letter ("A").
 pub(crate) fn caption_id(line: &str) -> Option<String> {
+    word_caption_id(line, CAPTION_WORD)
+}
+
+/// Figure identifier named by `line` when it is a figure caption ("Figure
+/// 4."), read like a table caption's.
+pub(super) fn figure_id(line: &str) -> Option<String> {
+    word_caption_id(line, FIGURE_WORD)
+}
+
+/// Identifier named by `line` when it is a caption opening with `word`.
+fn word_caption_id(line: &str, word: &str) -> Option<String> {
     let trimmed = line.trim();
     let styled = trimmed.starts_with('#') || trimmed.starts_with("**") || trimmed.starts_with("__");
     let t = trimmed.trim_matches(MARKUP).to_lowercase();
@@ -49,7 +63,7 @@ pub(crate) fn caption_id(line: &str) -> Option<String> {
     if words.peek().is_some_and(|w| CAPTION_QUALIFIERS.contains(w)) {
         words.next();
     }
-    if words.next()? != CAPTION_WORD {
+    if words.next()? != word {
         return None;
     }
     let raw = words.next()?;
@@ -79,6 +93,11 @@ fn is_continuation_marker(word: &str) -> bool {
 /// The last table caption identifier among `lines`.
 pub(super) fn last_caption(lines: &[String]) -> Option<String> {
     lines.iter().rev().find_map(|l| caption_id(l))
+}
+
+/// The last figure caption identifier among `lines`.
+pub(super) fn last_figure(lines: &[String]) -> Option<String> {
+    lines.iter().rev().find_map(|l| figure_id(l))
 }
 
 /// Whether two tables' captions show they are different tables: both carry a

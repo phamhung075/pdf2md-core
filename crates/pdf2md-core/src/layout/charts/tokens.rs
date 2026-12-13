@@ -180,6 +180,29 @@ fn char_spacing(prev: &Span, s: &Span) -> Option<f64> {
     (tw <= BORROWED_TC_MAX_TW_EM * prev.size.max(0.1)).then_some(tc)
 }
 
+/// Glyph width, per 1000 em, assumed for a character outside Latin-1 when a
+/// run's leading spaces are measured (a digit's width).
+const WIDE_GLYPH_W: f64 = 556.0;
+
+/// Where a run's first glyph is drawn. A run padded with leading spaces
+/// (`(          13.7)`, set to right-align its digits) starts at its origin
+/// but draws past the spaces: their share of the run's advance, the shares
+/// taken from Helvetica's widths.
+pub(crate) fn ink_start(s: &Span) -> f64 {
+    let lead = s.text.chars().take_while(|c| c.is_whitespace()).count();
+    if lead == 0 {
+        return s.x;
+    }
+    let w = |c: char| crate::glyph_data::HELVETICA_WIDTHS.get(c as usize).copied().unwrap_or(WIDE_GLYPH_W);
+    let total: f64 = s.text.chars().map(w).sum();
+    let pad: f64 = s.text.chars().take(lead).map(w).sum();
+    if total > 0.0 {
+        s.x + s.advance * pad / total
+    } else {
+        s.x
+    }
+}
+
 fn push_tok(out: &mut Vec<Tok>, mut t: Tok) {
     let trimmed = t.text.trim();
     if trimmed.is_empty() {
