@@ -89,3 +89,18 @@ fn a_heading_over_a_list_with_a_split_first_line_is_content() {
     let all: String = pages.iter().map(|(_, c)| c.as_str()).collect();
     assert_eq!(all.matches(LIST_HEADING).count(), PAGES as usize, "{all}");
 }
+
+/// A table's caption repeated word for word on its continuation pages
+/// (`Table B-2.` / its title `—Con.`) opens each page's content, however
+/// many blocks the page holds: it names the table under it and is never
+/// running furniture.
+#[test]
+fn a_table_caption_repeated_on_continuation_pages_is_content() {
+    const CAPTION: &str = "Table B-2.\n### Number of People by Age: 2009 to 2023—Con.";
+    let mut pages: Vec<(u32, String)> = (1..=PAGES)
+        .map(|i| (i, format!("{CAPTION}\n\n| Year | Total |\n| --- | --- |\n| {i} | 7,739 |\n\nNote paragraph {i}.\n\nSource paragraph {i}.\n\nFootnotes {i}.\n\n")))
+        .collect();
+    collapse_repeated_furniture_blocks(&mut pages);
+    let all: String = pages.iter().map(|(_, c)| c.as_str()).collect();
+    assert_eq!(all.matches("Table B-2.").count(), PAGES as usize, "{all}");
+}

@@ -308,7 +308,10 @@ pub(super) fn collapse_repeated_furniture_blocks(page_md: &mut [(u32, String)]) 
                         && next.chars().any(|c| c.is_alphabetic())
                         && !(is_candidate(next) && repeated.contains(&key_of(next)))
                 });
-            let drop = in_band && !introduces_content && is_candidate(b) && {
+            // A table's caption, repeated on its continuation pages, names
+            // the table under it: content, as on a page without a body.
+            let caption = b.lines().any(|l| crate::xpage::caption_id(l).is_some());
+            let drop = in_band && !introduces_content && !caption && is_candidate(b) && {
                 let key = key_of(b);
                 repeated.contains(&key)
                     && first_page.get(&key).copied().unwrap_or(page_no) < page_no

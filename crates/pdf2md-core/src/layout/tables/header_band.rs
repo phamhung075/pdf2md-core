@@ -15,7 +15,8 @@
 //! column, is often fused into one cell).
 //!
 //! The two rules state the band exactly. This pass rebuilds the header of a
-//! table that left band lines outside it: the columns are read from the body
+//! table that left band lines outside it (or holds a band with group rules,
+//! whose levels the scan cannot read): the columns are read from the body
 //! lines' own word runs, each line of the band becomes a header row
 //! with every label in its column, and the body rows are kept. A band that
 //! holds a caption, a title or a heading (a wide run, a larger size, a lone
@@ -318,6 +319,17 @@ fn without_empty_columns(rows: Vec<Vec<String>>) -> Vec<Vec<String>> {
     rows.into_iter().map(|r| live.iter().map(|&c| r.get(c).cloned().unwrap_or_default()).collect()).collect()
 }
 
+/// `text`'s letters and digits: what a row keeps of its line's text
+/// whatever spacing, leaders or cell joins it applies.
+fn alnum(text: &str) -> String {
+    text.chars().filter(|c| c.is_alphanumeric()).collect()
+}
+
+/// `row` holds exactly the letters and digits of `line`, in order.
+fn reads_line(row: &[String], line: &[Span]) -> bool {
+    alnum(&row.concat()) == alnum(&line.iter().map(|s| s.text.as_str()).collect::<String>())
+}
+
 /// A horizontal rule: `y`, `x0`, `x1`.
 type Rule = (f64, f64, f64);
 
@@ -336,7 +348,8 @@ fn band_rules(rules: &[Rule], span: (f64, f64), first_y: f64) -> Option<(Rule, R
 
 /// The table at `k` with its band attached, and the indices of the other hits
 /// it absorbs (header fragments lying wholly above its body); `None` when it
-/// has no rule-framed band left (partly) outside it.
+/// has no rule-framed band left (partly) outside it, unless the band has
+/// group rules (its levels are rebuilt even when the table holds it whole).
 /// `pieces` are the page's rules of any width (group rules inside the band
 /// included); with `math`, a raised mark in a leveled band renders as inline
 /// math.
@@ -358,7 +371,7 @@ fn with_band(lines: &[Vec<Span>], hits: &[TableHit], k: usize, rules: &[Rule], p
     let max_gap = MAX_BAND_GAP_EM * size_of(&lines[first]);
     let close = |i: usize| i + 1 >= body_start || matches!((y(i), y(i + 1)), (Some(a), Some(b)) if a - b <= max_gap);
     let band_start = (0..body_start).rev().take_while(|&i| in_band(i) && close(i)).last()?;
-    if band_start >= hit.start || body_start - band_start > MAX_BAND_LINES {
+    if band_start > hit.start || body_start - band_start > MAX_BAND_LINES {
         return None;
     }
     let inside = |i: usize| lines[i].iter().all(|s| s.x >= bottom.1 - FRAME_SLACK_PT && s.x + s.advance <= bottom.2 + FRAME_SLACK_PT);
@@ -388,6 +401,12 @@ fn with_band(lines: &[Vec<Span>], hits: &[TableHit], k: usize, rules: &[Rule], p
     // line is a header row.
     let group_rules = levels::group_rules(pieces, bottom, top, &cols);
     let leveled = (!group_rules.is_empty()).then(|| levels::leveled_rows(&lines[band_start..body_start], &cols, &group_rules, math)).flatten();
+    // A band the table already holds whole, or merged into fewer rows, is
+    // rebuilt only for the levels its group rules state: the scan read it.
+    let merged = hit.start < body_start && hit.rows.len() != hit.end - hit.start + 1;
+    if (band_start == hit.start || merged) && leveled.is_none() {
+        return None;
+    }
     let mut rows = leveled.unwrap_or_else(|| header_rows(&band_cells(&lines[band_start..body_start], &cols, body_size), &cols));
     let kept: Vec<Vec<String>> = if hit.start >= body_start {
         hit.rows.clone()
@@ -395,7 +414,13 @@ fn with_band(lines: &[Vec<Span>], hits: &[TableHit], k: usize, rules: &[Rule], p
         // One row per line: drop the rows the hit made of band lines.
         hit.rows[body_start - hit.start..].to_vec()
     } else {
-        return None;
+        // Band lines merged into fewer rows: the rows after them must read
+        // the body lines one for one.
+        let body = &hit.rows[hit.rows.len().checked_sub(hit.end + 1 - body_start)?..];
+        if !body.iter().zip(&lines[body_start..=hit.end]).all(|(row, line)| reads_line(row, line)) {
+            return None;
+        }
+        body.to_vec()
     };
     // A column no kept row fills is the ruler scan's artefact (a gutter read
     // as a column); the body lines' columns must match the rest exactly.
@@ -455,3 +480,11 @@ mod guard_tests;
 #[cfg(test)]
 #[path = "header_band_levels_tests.rs"]
 mod levels_tests;
+
+#[cfg(test)]
+#[path = "header_band_inside_tests.rs"]
+mod inside_tests;
+
+#[cfg(test)]
+#[path = "header_band_tile_tests.rs"]
+mod tile_tests;

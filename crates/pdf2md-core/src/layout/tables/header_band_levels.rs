@@ -195,21 +195,34 @@ fn level(rules: &[Rule], y: f64) -> usize {
     ys.len()
 }
 
+/// [`tile_by`] with each group's centre taken on its slots.
+#[cfg(test)]
+pub(super) fn tile(labels: &[(f64, f64)], bounds: &[f64], slack: &[f64]) -> Option<Vec<usize>> {
+    let slots: Vec<(f64, f64)> = bounds.windows(2).map(|w| (w[0], w[1])).collect();
+    tile_by(labels, bounds, slack, &slots)
+}
+
 /// First column of each group when the labels (`(x0, x1)`, left to right)
 /// tile the column slots `bounds` (`m + 1` edges for `m` columns):
-/// contiguous groups, in order, covering every slot, each label within its
+/// contiguous groups, in order, from the first slot on, each label within its
 /// group (from its left edge, within [`FIT_TOL_PT`], to its right edge plus
 /// that edge's `slack`, the gutter a label may run into past its last
 /// column's values) and as near its group's centre as the tiling allows
-/// (least total offset). `None` when no tiling fits.
-pub(super) fn tile(labels: &[(f64, f64)], bounds: &[f64], slack: &[f64]) -> Option<Vec<usize>> {
+/// (least total offset), a group's centre being that of its slots or that
+/// of its columns' `values` (`(x0, x1)` per slot), whichever lies nearer: a
+/// spanner is centred on its cells, which end where their values end (set
+/// flush right) or around their values (centred). The groups cover every
+/// slot unless leaving the last ones uncovered (a rule running on under
+/// columns no spanner labels) is nearer. `None` when no tiling fits.
+pub(super) fn tile_by(labels: &[(f64, f64)], bounds: &[f64], slack: &[f64], values: &[(f64, f64)]) -> Option<Vec<usize>> {
     let (n, m) = (labels.len(), bounds.len().checked_sub(1)?);
-    if n == 0 || n > m || slack.len() != bounds.len() {
+    if n == 0 || n > m || slack.len() != bounds.len() || values.len() != m {
         return None;
     }
     let center = |g: usize| 0.5 * (labels[g].0 + labels[g].1);
     let fits = |g: usize, s: usize, e: usize| labels[g].0 >= bounds[s] - FIT_TOL_PT && labels[g].1 <= bounds[e] + slack[e] + FIT_TOL_PT;
-    let cost = |g: usize, s: usize, e: usize| (center(g) - 0.5 * (bounds[s] + bounds[e])).abs();
+    let off = |g: usize, x0: f64, x1: f64| (center(g) - 0.5 * (x0 + x1)).abs();
+    let cost = |g: usize, s: usize, e: usize| off(g, bounds[s], bounds[e]).min(off(g, values[s].0, values[e - 1].1));
     // best[g][e]: least offset of labels 0..g over slots 0..e, with the start
     // of the last group.
     let mut best = vec![vec![None::<(f64, usize)>; m + 1]; n + 1];
@@ -226,7 +239,8 @@ pub(super) fn tile(labels: &[(f64, f64)], bounds: &[f64], slack: &[f64]) -> Opti
         }
     }
     let mut firsts = vec![0; n];
-    let mut e = m;
+    // The least offset over any covered prefix.
+    let mut e = (0..=m).filter_map(|e| Some((best[n][e]?.0, e))).min_by(|a, b| a.0.total_cmp(&b.0))?.1;
     for g in (0..n).rev() {
         let (_, s) = best[g + 1][e]?;
         firsts[g] = s;
@@ -236,12 +250,14 @@ pub(super) fn tile(labels: &[(f64, f64)], bounds: &[f64], slack: &[f64]) -> Opti
 }
 
 /// The first column of every spanner: spanners over one group rule tile the
-/// column slots under it ([`tile`]); any other spanner sits in the first
+/// column slots under it ([`tile_by`]); any other spanner sits in the first
 /// column it overlaps, else the nearest. The rule's ends close the outer
 /// slots; an inner slot ends where its column's values end. Values are set
 /// flush right in their cells, so a column of short values (`-`) starts far
 /// right of its cell's left edge, and a gutter's middle would cut its
-/// neighbour's cell short.
+/// neighbour's cell short. Values centred under their labels leave a slot's
+/// centre right of its column's: a group may also be centred on its columns'
+/// values.
 fn first_columns(groups: &[Label], cols: &[(f64, f64)], rules: &[Rule]) -> Vec<Option<usize>> {
     let mut firsts: Vec<Option<usize>> = groups.iter().map(|g| spanned(&g.cell, cols).first().copied().or_else(|| column_of(&g.cell, cols, false))).collect();
     for (k, rule) in rules.iter().enumerate() {
@@ -256,7 +272,8 @@ fn first_columns(groups: &[Label], cols: &[(f64, f64)], rules: &[Rule]) -> Vec<O
         slack.extend(under.windows(2).map(|p| (cols[p[1]].0 - cols[p[0]].1).max(0.0)));
         slack.push(0.0);
         let labels: Vec<(f64, f64)> = on.iter().map(|&g| (groups[g].cell.0, groups[g].cell.1)).collect();
-        if let Some(tiled) = tile(&labels, &bounds, &slack) {
+        let values: Vec<(f64, f64)> = under.iter().map(|&c| cols[c]).collect();
+        if let Some(tiled) = tile_by(&labels, &bounds, &slack, &values) {
             for (g, first) in on.into_iter().zip(tiled) {
                 firsts[g] = Some(a + first);
             }
