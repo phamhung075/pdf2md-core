@@ -69,9 +69,30 @@ pub(super) fn mcid_in_operands(doc: &Document, operands: &[Object]) -> Option<i6
     })
 }
 
+/// Advance, in 1/1000 em, of a string whose font has no width for it (the
+/// glyph engine's fallback).
+const NO_METRICS_ADVANCE: f64 = 500.0;
+
+/// Horizontal displacement of one shown string in 1/1000 em before `Tz`: its
+/// glyph widths plus `Tc` per character code and `Tw` per space code (PDF
+/// 32000-1 §9.4.4), the same terms the glyph engine's walker advances by.
+fn string_advance(codec: &Codec, width: &Widths, bytes: &[u8], no_metrics: f64, tfs: f64, tc: f64, tw: f64) -> f64 {
+    let w = width.width(bytes).unwrap_or(no_metrics);
+    if (tc != 0.0 || tw != 0.0) && tfs > 0.0 {
+        w + spacing_text_units(codec, bytes, tc, tw) / tfs * 1000.0
+    } else {
+        w
+    }
+}
+
 /// Decode every string/array operand of a text-show op into spans. Scanning the
 /// whole operand list (rather than a fixed index) tolerates the marked-content
 /// property dict that lopdf leaks onto the show operator.
+///
+/// Returns the show's horizontal displacement in text space, by which the
+/// caller advances the text matrix: the next show without a `Td`/`Tm` between
+/// starts where this one ended, not at the line origin (Word draws a line as
+/// many shows; restarting each at the origin overlapped them).
 pub(super) fn emit_show(
     fonts_info: &[(Vec<u8>, Codec, Widths, (bool, bool))],
     cur_font: Option<usize>,
@@ -83,20 +104,24 @@ pub(super) fn emit_show(
     tc: f64,
     tw: f64,
     emit: &mut dyn FnMut(&Span),
-) {
-    let Some(ci) = cur_font else { return };
+) -> f64 {
+    let Some(ci) = cur_font else { return 0.0 };
     let (_, codec, width, style) = &fonts_info[ci];
+    // Running displacement from the show's start, in 1/1000 em. A `TJ` number
+    // N moves the position left by N.
+    let mut offset = 0.0f64;
     for operand in operands {
         match operand {
             Object::String(bytes, _) => {
                 let mut spans = Vec::new();
-                push_span(codec, width, bytes, 0.0, tm, ctm, tfs, hz, tc, tw, *style, &mut spans);
+                push_span(codec, width, bytes, offset, tm, ctm, tfs, hz, tc, tw, *style, &mut spans);
                 for s in spans {
                     emit(&s);
                 }
+                let no_metrics = NO_METRICS_ADVANCE * bytes.len() as f64;
+                offset += string_advance(codec, width, bytes, no_metrics, tfs, tc, tw);
             }
             Object::Array(items) => {
-                let mut offset = 0.0f64;
                 for item in items {
                     match item {
                         Object::String(bytes, _) => {
@@ -105,15 +130,7 @@ pub(super) fn emit_show(
                             for s in spans {
                                 emit(&s);
                             }
-                            let w = width.width(bytes).unwrap_or(500.0);
-                            let adv = if (tc != 0.0 || tw != 0.0) && tfs > 0.0 {
-                                let sc = bytes.iter().filter(|&&b| b == b' ').count() as f64;
-                                let cc = bytes.len() as f64;
-                                w + (tc * cc + tw * sc) / tfs * 1000.0
-                            } else {
-                                w
-                            };
-                            offset += adv;
+                            offset += string_advance(codec, width, bytes, NO_METRICS_ADVANCE, tfs, tc, tw);
                         }
                         Object::Integer(v) => offset -= *v as f64,
                         Object::Real(v) => offset -= *v as f64,
@@ -124,6 +141,7 @@ pub(super) fn emit_show(
             _ => {}
         }
     }
+    offset / 1000.0 * tfs * hz
 }
 
 /// Marked-content tag of artifacts (pagination furniture, PDF 32000-1
@@ -289,11 +307,12 @@ pub(super) fn extract_marked_content(doc: &Document, page_id: ObjectId) -> HashM
                     }
                 }
                 let eff = own_mcid.map(|m| m as usize).or_else(|| target(&mcid_stack));
-                emit_show(&fonts_info, cur_font, &op.operands, &tm, &ctm, tfs, hz, tc, tw, &mut |s: &Span| {
+                let adv = emit_show(&fonts_info, cur_font, &op.operands, &tm, &ctm, tfs, hz, tc, tw, &mut |s: &Span| {
                     if let Some(m) = eff {
                         add_rewritten_span(&mut map, m, s, &mut actual_text);
                     }
                 });
+                tm.pre_mul(&Mtx::translate(adv, 0.0));
             }
             "TJ" => {
                 let own_mcid = mcid_in_operands(doc, &op.operands);
@@ -303,11 +322,12 @@ pub(super) fn extract_marked_content(doc: &Document, page_id: ObjectId) -> HashM
                     }
                 }
                 let eff = own_mcid.map(|m| m as usize).or_else(|| target(&mcid_stack));
-                emit_show(&fonts_info, cur_font, &op.operands, &tm, &ctm, tfs, hz, tc, tw, &mut |s: &Span| {
+                let adv = emit_show(&fonts_info, cur_font, &op.operands, &tm, &ctm, tfs, hz, tc, tw, &mut |s: &Span| {
                     if let Some(m) = eff {
                         add_rewritten_span(&mut map, m, s, &mut actual_text);
                     }
                 });
+                tm.pre_mul(&Mtx::translate(adv, 0.0));
             }
             _ => {}
         }
