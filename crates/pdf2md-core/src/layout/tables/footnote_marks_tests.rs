@@ -352,3 +352,13 @@ fn a_raised_run_list_longer_than_a_mark_list_is_not_a_footnote() {
         assert_eq!(out[0].rows[0][0], cell);
     }
 }
+
+/// A raised `+` names a variant of the label it follows (Census's
+/// `Official+` poverty measure), set as a note mark: prose renders it
+/// `Official$^{+}$`, and so does a table cell.
+#[test]
+fn raised_plus_after_a_label_is_a_mark() {
+    let line = vec![sp("Official", 100.0, 500.0, 7.0), sp("+", 128.0, 502.6, 4.5), sp("12.9", 300.0, 500.0, 7.0)];
+    let out = mark_cell_footnotes(&[line], vec![hit(vec![vec!["Official+", "12.9"]])]);
+    assert_eq!(out[0].rows[0], vec!["Official$^{+}$", "12.9"]);
+}

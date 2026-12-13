@@ -35,7 +35,7 @@ pub use column_numbers::apply_column_number_model;
 pub use footnote_marks::mark_cell_footnotes;
 pub use value_marks::mark_value_footnotes;
 pub use header_attach::attach_header_rows;
-pub use header_band::attach_rule_framed_header_bands;
+pub use header_band::{attach_rule_framed_header_bands, attach_rule_framed_header_bands_with_math};
 pub use header_grid::apply_header_grid_model;
 pub use key_value::append_key_value_boxes;
 pub use leader_table::{apply_leader_table_model, apply_leader_table_model_with_rules};

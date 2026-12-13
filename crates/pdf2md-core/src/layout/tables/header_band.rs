@@ -26,6 +26,9 @@ use super::rulers::{line_words, row_cells, TableHit, WordTok};
 use crate::layout::glyph_stream::Span;
 use crate::models::BoundingBox;
 
+#[path = "header_band_levels.rs"]
+mod levels;
+
 /// A table needs at least this many columns.
 const MIN_COLS: usize = 3;
 /// A rule frames the table when it covers at least this fraction of the
@@ -86,8 +89,16 @@ const LEADER_CHARS: [char; 3] = ['.', ' ', '\u{2026}'];
 /// A gutter-separated cell: `x0`, `x1`, text.
 type Cell = (f64, f64, String);
 
-/// Horizontal rules with collinear touching pieces joined, as `(y, x0, x1)`.
+/// Horizontal rules with collinear touching pieces joined, as `(y, x0, x1)`,
+/// at least [`MIN_RULE_WIDTH_PT`] wide.
 fn joined_rules(segs: &[(f64, f64, f64)]) -> Vec<Rule> {
+    let mut out = joined_pieces(segs);
+    out.retain(|r| r.2 - r.1 >= MIN_RULE_WIDTH_PT);
+    out
+}
+
+/// Horizontal rules with collinear touching pieces joined, any width.
+fn joined_pieces(segs: &[(f64, f64, f64)]) -> Vec<Rule> {
     let mut pieces = segs.to_vec();
     pieces.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1)));
     let mut rows: Vec<Vec<Rule>> = Vec::new();
@@ -111,7 +122,6 @@ fn joined_rules(segs: &[(f64, f64, f64)]) -> Vec<Rule> {
         }
         out.push(cur);
     }
-    out.retain(|r| r.2 - r.1 >= MIN_RULE_WIDTH_PT);
     out
 }
 
@@ -327,7 +337,10 @@ fn band_rules(rules: &[Rule], span: (f64, f64), first_y: f64) -> Option<(Rule, R
 /// The table at `k` with its band attached, and the indices of the other hits
 /// it absorbs (header fragments lying wholly above its body); `None` when it
 /// has no rule-framed band left (partly) outside it.
-fn with_band(lines: &[Vec<Span>], hits: &[TableHit], k: usize, rules: &[Rule]) -> Option<(TableHit, Vec<usize>)> {
+/// `pieces` are the page's rules of any width (group rules inside the band
+/// included); with `math`, a raised mark in a leveled band renders as inline
+/// math.
+fn with_band(lines: &[Vec<Span>], hits: &[TableHit], k: usize, rules: &[Rule], pieces: &[Rule], math: bool) -> Option<(TableHit, Vec<usize>)> {
     let hit = &hits[k];
     let n = ncols(hit);
     if n < MIN_COLS {
@@ -371,8 +384,11 @@ fn with_band(lines: &[Vec<Span>], hits: &[TableHit], k: usize, rules: &[Rule]) -
         fragments.push(j);
     }
     let cols = columns(lines, body_start..=hit.end)?;
-    let band = band_cells(&lines[band_start..body_start], &cols, body_size);
-    let mut rows = header_rows(&band, &cols);
+    // Group rules inside the band state its levels; without them every band
+    // line is a header row.
+    let group_rules = levels::group_rules(pieces, bottom, top, &cols);
+    let leveled = (!group_rules.is_empty()).then(|| levels::leveled_rows(&lines[band_start..body_start], &cols, &group_rules, math)).flatten();
+    let mut rows = leveled.unwrap_or_else(|| header_rows(&band_cells(&lines[band_start..body_start], &cols, body_size), &cols));
     let kept: Vec<Vec<String>> = if hit.start >= body_start {
         hit.rows.clone()
     } else if hit.rows.len() == hit.end - hit.start + 1 {
@@ -399,8 +415,15 @@ fn with_band(lines: &[Vec<Span>], hits: &[TableHit], k: usize, rules: &[Rule]) -
 }
 
 /// Attach every table's rule-framed header band left outside it (see the
-/// module docs).
-pub fn attach_rule_framed_header_bands(lines: &[Vec<Span>], mut hits: Vec<TableHit>, segs: &[(f64, f64, f64)]) -> Vec<TableHit> {
+/// module docs), raised marks in a leveled band glued onto their labels.
+pub fn attach_rule_framed_header_bands(lines: &[Vec<Span>], hits: Vec<TableHit>, segs: &[(f64, f64, f64)]) -> Vec<TableHit> {
+    attach_rule_framed_header_bands_with_math(lines, hits, segs, false)
+}
+
+/// [`attach_rule_framed_header_bands`], a raised mark in a leveled band
+/// rendered as inline math (`label$^{+}$`) when `math` is on.
+pub fn attach_rule_framed_header_bands_with_math(lines: &[Vec<Span>], mut hits: Vec<TableHit>, segs: &[(f64, f64, f64)], math: bool) -> Vec<TableHit> {
+    let pieces = joined_pieces(segs);
     let rules = joined_rules(segs);
     if rules.len() < 2 {
         return hits;
@@ -408,7 +431,7 @@ pub fn attach_rule_framed_header_bands(lines: &[Vec<Span>], mut hits: Vec<TableH
     hits.sort_by_key(|h| h.start);
     let mut k = 0;
     while k < hits.len() {
-        if let Some((rebuilt, mut fragments)) = with_band(lines, &hits, k, &rules) {
+        if let Some((rebuilt, mut fragments)) = with_band(lines, &hits, k, &rules, &pieces, math) {
             hits[k] = rebuilt;
             fragments.sort_unstable_by(|a, b| b.cmp(a));
             for j in &fragments {
@@ -428,3 +451,7 @@ mod tests;
 #[cfg(test)]
 #[path = "header_band_guard_tests.rs"]
 mod guard_tests;
+
+#[cfg(test)]
+#[path = "header_band_levels_tests.rs"]
+mod levels_tests;

@@ -48,7 +48,7 @@ const MAX_LIST_RUN_OFFSET_EM: f64 = 0.1;
 /// label's font): the marker abuts the word it annotates.
 const MAX_ABUT_GAP_EM: f64 = 0.3;
 /// Non-digit footnote symbols.
-const MARK_SYMBOLS: [char; 6] = ['*', '†', '‡', '§', '¶', '#'];
+const MARK_SYMBOLS: [char; 7] = ['*', '†', '‡', '§', '¶', '#', '+'];
 /// A stub year may carry a footnote marker (a series break noted on the year):
 /// four digits within this range. Any other number before a raised digit
 /// keeps the glued reading (an exponent or a value, not a note).
@@ -175,12 +175,17 @@ pub(super) struct PlacedWord<'a> {
 /// The same geometry [`line_marks`] reads on one visual line, for a marker the
 /// line builder put on its own line (a header label wrapped over lines).
 pub(super) fn is_raised_mark(mark: &PlacedWord, base: &PlacedWord) -> bool {
+    is_mark_text(mark.text.trim()) && is_raised_on(mark, base)
+}
+
+/// Is `script` set raised on `base` as a marker is, whatever its text: set
+/// smaller (or barely larger) and raised by a fraction of an em, starting
+/// where `base` ends? An ordinal's suffix (`1` + `er`) sits so.
+pub(super) fn is_raised_on(script: &PlacedWord, base: &PlacedWord) -> bool {
     let size = base.size.max(0.1);
-    let rise = mark.y - base.y;
-    let gap = mark.x0 - base.x1;
-    is_mark_text(mark.text.trim())
-        && raised_as_mark(mark.size, size, rise)
-        && (-MAX_ABUT_OVERLAP_EM * size..=MAX_ABUT_GAP_EM * size).contains(&gap)
+    let rise = script.y - base.y;
+    let gap = script.x0 - base.x1;
+    raised_as_mark(script.size, size, rise) && (-MAX_ABUT_OVERLAP_EM * size..=MAX_ABUT_GAP_EM * size).contains(&gap)
 }
 
 /// `word` followed by its footnote marker: `word$^{n}$` when inline math is

@@ -51,6 +51,11 @@ pub(crate) struct ChartBlock {
     pub y1: f64,
 }
 
+/// Does `text` hold a chart's placeholder (see [`split_charts`])?
+pub(crate) fn holds_placeholder(text: &str) -> bool {
+    text.contains(SENTINEL)
+}
+
 fn placeholder(i: usize) -> String {
     let mut tag = String::new();
     let mut n = i;

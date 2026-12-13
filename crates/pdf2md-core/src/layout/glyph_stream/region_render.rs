@@ -277,7 +277,7 @@ fn render_region(ctx: &RegionCtx, lines: &mut Vec<Vec<Span>>, prose_column: bool
     // the table's column labels; band lines the passes above left outside the
     // table are folded back into its header rows.
     let hits = if detect_tables {
-        crate::layout::tables::attach_rule_framed_header_bands(&lines, hits, underline_segs)
+        crate::layout::tables::attach_rule_framed_header_bands_with_math(&lines, hits, underline_segs, detect_math)
     } else {
         hits
     };
