@@ -6,6 +6,7 @@
 //! the columns its `(1) ... (n)` row states, and how a header-band line or a
 //! body line is cut into those columns.
 
+use super::column_numbers::rules::{slot, split_at_rules};
 use super::rule_bands::is_value;
 use super::rulers::{line_words, min_gutter_for, WordTok};
 use crate::layout::glyph_stream::Span;
@@ -16,6 +17,23 @@ use crate::xpage::caption_id;
 const MIN_NUMBERED_COLUMNS: usize = 2;
 /// A column number has at most this many digits.
 const MAX_NUMBER_DIGITS: usize = 3;
+/// A row of bare numbers (`1 2 ... n`, no brackets) numbers at least this
+/// many columns, consecutively: a shorter run of small counts is data.
+const MIN_BARE_COLUMNS: usize = 3;
+/// A rule left of the first marker is the stub column's edge when it lies
+/// within this many column steps of the marker.
+const MAX_STUB_RULE_STEPS: f64 = 1.5;
+/// No-data marks a value cell may hold instead of a figure.
+const NO_DATA_MARKS: [&str; 7] = ["-", "\u{2013}", "\u{2014}", ".", "..", "...", "\u{2026}"];
+/// A row of figures fills at least this many value cells.
+const MIN_DATA_CELLS: usize = 2;
+/// A block title inside the body (a label centred across the value columns
+/// between value rows, one word such as `Transactions` or several) holds at
+/// most this many words.
+const MAX_SECTION_WORDS: usize = 16;
+/// A block title within one column is centred over the table's text (stub
+/// labels to last values) within this many em.
+const TITLE_CENTRE_TOL_EM: f64 = 1.0;
 /// Lines of the table are set within this fraction of the number row's size.
 const SIZE_TOL_FRAC: f64 = 0.1;
 /// A label spans a column when it overlaps it by at least this many em; a
@@ -52,6 +70,8 @@ pub(super) struct Columns {
     cuts: Vec<f64>,
     /// Font size of the number row.
     pub size: f64,
+    /// The markers are bare numbers (`1 2 3`), not bracketed (`(1) (2)`).
+    pub bare: bool,
 }
 
 /// A header-band label placed in a column; `group` when it spans several
@@ -61,6 +81,9 @@ pub(super) struct Placed {
     pub col: usize,
     pub group: bool,
     pub text: String,
+    /// Last column a group label spans when the band's rules state it (the
+    /// first column otherwise).
+    pub last: usize,
 }
 
 /// `Some(n)` when `text` is a bare column number `(n)`.
@@ -68,6 +91,18 @@ fn column_number(text: &str) -> Option<usize> {
     let digits = text.strip_prefix('(')?.strip_suffix(')')?;
     let ok = !digits.is_empty() && digits.len() <= MAX_NUMBER_DIGITS && digits.bytes().all(|b| b.is_ascii_digit());
     ok.then(|| digits.parse().ok()).flatten()
+}
+
+/// `Some(n)` when `text` is a bare column number.
+fn bare_number(text: &str) -> Option<usize> {
+    let ok = !text.is_empty() && text.len() <= MAX_NUMBER_DIGITS && text.bytes().all(|b| b.is_ascii_digit());
+    ok.then(|| text.parse().ok()).flatten()
+}
+
+/// Whether the words are bare numbers counting up by one from their first.
+fn counts_up(words: &[WordTok]) -> bool {
+    let nums: Option<Vec<usize>> = words.iter().map(|w| bare_number(&w.text)).collect();
+    nums.is_some_and(|n| n.len() >= MIN_BARE_COLUMNS && n[0] > 0 && n.windows(2).all(|p| p[1] == p[0] + 1))
 }
 
 impl Columns {
@@ -80,8 +115,9 @@ impl Columns {
         if words.len() < MIN_NUMBERED_COLUMNS {
             return None;
         }
+        let bare = counts_up(&words);
         let mut prev = 0;
-        for w in &words {
+        for w in words.iter().filter(|_| !bare) {
             let n = column_number(&w.text)?;
             if n <= prev {
                 return None;
@@ -99,7 +135,34 @@ impl Columns {
         cuts.push(centres[centres.len() - 1] + 0.5 * last_step);
         let size = line.iter().map(|s| s.size).fold(0.0, f64::max).max(1.0);
         let labels = words.into_iter().map(|w| w.text).collect();
-        Some(Self { labels, centres, cuts, size })
+        Some(Self { labels, centres, cuts, size, bare })
+    }
+
+    /// Set the column edges on the rules `xs` crossing the number row: a
+    /// rule between two markers separates their columns, one just left of
+    /// the first marker ends the stub column, one just right of the last
+    /// ends the table.
+    pub(super) fn set_edges(&mut self, xs: &[f64]) {
+        let n = self.centres.len();
+        let step = (self.centres[n - 1] - self.centres[0]) / (n - 1) as f64;
+        let near = |lo: f64, hi: f64, at: f64| xs.iter().copied().filter(|&x| x > lo && x < hi).min_by(|a, b| (a - at).abs().total_cmp(&(b - at).abs()));
+        if let Some(x) = near(self.centres[0] - MAX_STUB_RULE_STEPS * step, self.centres[0], self.centres[0]) {
+            self.cuts[0] = x;
+        }
+        for i in 1..n {
+            if let Some(x) = near(self.centres[i - 1], self.centres[i], self.cuts[i]) {
+                self.cuts[i] = x;
+            }
+        }
+        if let Some(x) = near(self.centres[n - 1], self.centres[n - 1] + 0.5 * step, self.centres[n - 1]) {
+            self.cuts[n] = x;
+        }
+    }
+
+    /// Value columns (1-based) whose marker lies inside the rule slot
+    /// `[left, right]`.
+    fn in_slot(&self, (left, right): (f64, f64)) -> Vec<usize> {
+        (1..self.ncols()).filter(|&c| self.centres[c - 1] > left && self.centres[c - 1] < right).collect()
     }
 
     /// Stub column plus one column per marker.
@@ -120,7 +183,7 @@ impl Columns {
         MIN_SPAN_OVERLAP_EM * self.size
     }
 
-    fn stub_edge(&self) -> f64 {
+    pub(super) fn stub_edge(&self) -> f64 {
         self.cuts[0]
     }
 
@@ -190,7 +253,7 @@ pub(super) fn body_cells(line: &[Span], cols: &Columns) -> Option<Vec<String>> {
             }
         } else if cell.len() == 1 || cols.spanned(x0, x1).len() <= 1 {
             add(&mut row, cols.column_at(0.5 * (x0 + x1)), &joined(&cell));
-        } else if cell.iter().all(|w| is_value(&w.text)) {
+        } else if cell.iter().all(|w| is_value(&w.text) || NO_DATA_MARKS.contains(&w.text.as_str())) {
             for w in &cell {
                 add(&mut row, cols.column_at(0.5 * (w.x0 + w.x1)), &w.text);
             }
@@ -199,6 +262,35 @@ pub(super) fn body_cells(line: &[Span], cols: &Columns) -> Option<Vec<String>> {
         }
     }
     Some(row)
+}
+
+/// Whether the line reads as a row of figures in the columns: at least
+/// [`MIN_DATA_CELLS`] value cells hold a figure or a no-data mark.
+pub(super) fn is_data_row(line: &[Span], cols: &Columns) -> bool {
+    let figure = |c: &&String| is_value(c) || NO_DATA_MARKS.contains(&c.as_str());
+    body_cells(line, cols).is_some_and(|row| row[1..].iter().filter(figure).count() >= MIN_DATA_CELLS)
+}
+
+/// A block title inside the body: one run of words (not all figures) set
+/// right of the stub column across several value columns, or a word set
+/// within one column but centred over the table's text `extent` (`left`,
+/// `right`) so far, or `None`. Its text is the row's label.
+pub(super) fn section_cells(line: &[Span], cols: &Columns, extent: Option<(f64, f64)>) -> Option<Vec<String>> {
+    let cells = gutter_cells(line, cols.size);
+    let [cell] = cells.as_slice() else { return None };
+    let (x0, x1) = (cell[0].x0, cell[cell.len() - 1].x1);
+    let text = joined(cell);
+    let centred = extent.is_some_and(|(l, r)| (0.5 * (x0 + x1) - 0.5 * (l + r)).abs() <= TITLE_CENTRE_TOL_EM * cols.size)
+        && text.chars().any(char::is_alphabetic);
+    let title = x0 >= cols.stub_edge()
+        && !cols.past_right_edge(x1)
+        && (cols.spanned(x0, x1).len() > 1 || centred)
+        && !cell.iter().all(|w| is_value(&w.text));
+    let words = text.split_whitespace().count();
+    let mut row = vec![String::new(); cols.ncols()];
+    row[0] = text;
+    let title = title && words <= MAX_SECTION_WORDS;
+    title.then_some(row)
 }
 
 /// The words of a cell that spans several columns as labels of their own,
@@ -223,7 +315,7 @@ fn own_column_labels(cell: &[WordTok], cols: &Columns) -> Option<Vec<Placed>> {
             return None;
         }
         prev = col;
-        labels.push(Placed { col, group: false, text: w.text.clone() });
+        labels.push(Placed { col, group: false, text: w.text.clone(), last: col });
     }
     Some(labels)
 }
@@ -243,14 +335,16 @@ fn ends_sentence(text: &str) -> bool {
 /// bracketed whole and set over several columns or at the margin, the last
 /// line of a prose paragraph, or a data row (a stub label with a value of its
 /// own beside it, as a previous table's total row).
-fn not_a_label_line(cells: &[Vec<WordTok>], cols: &Columns) -> bool {
+fn not_a_label_line(cells: &[Vec<WordTok>], cols: &Columns, ruled: bool) -> bool {
     let text = cells.iter().map(|c| joined(c)).collect::<Vec<_>>().join(" ");
     if caption_id(&text).is_some() || ends_sentence(&text) {
         return true;
     }
     let (x0, x1) = (cells[0][0].x0, cells[cells.len() - 1][cells[cells.len() - 1].len() - 1].x1);
     let one_column = x0 >= cols.stub_edge() && cols.spanned(x0, x1).len() <= 1;
-    if !one_column && NOTE_BRACKETS.iter().any(|&(o, c)| text.starts_with(o) && text.ends_with(c)) {
+    // A bracketed line between the band's own rules is a spanner's units
+    // line, not a units note over the table.
+    if !ruled && !one_column && NOTE_BRACKETS.iter().any(|&(o, c)| text.starts_with(o) && text.ends_with(c)) {
         return true;
     }
     let stub = cells[0][0].x0 < cols.stub_edge();
@@ -260,34 +354,57 @@ fn not_a_label_line(cells: &[Vec<WordTok>], cols: &Columns) -> bool {
 
 /// Place a header-band line's labels in the columns, or `None` when the line
 /// does not read as a line of labels inside them.
+#[cfg(test)]
 pub(super) fn band_cells(line: &[Span], cols: &Columns) -> Option<Vec<Placed>> {
+    band_cells_ruled(line, cols, &[])
+}
+
+/// [`band_cells`] on a line crossed by the band's vertical rules at `xs`: a
+/// label between two rules heads the columns between them.
+pub(super) fn band_cells_ruled(line: &[Span], cols: &Columns, xs: &[f64]) -> Option<Vec<Placed>> {
     let mut placed = Vec::new();
     let mut values = 0;
-    let cells = gutter_cells(line, cols.size);
-    if cells.is_empty() || not_a_label_line(&cells, cols) {
+    let cells = split_at_rules(gutter_cells(line, cols.size), xs);
+    if cells.is_empty() || not_a_label_line(&cells, cols, !xs.is_empty()) {
         return None;
     }
-    for cell in cells {
+    // A slot holding several of the line's labels is no spanner's: they are
+    // the labels of the columns inside it.
+    let slots: Vec<Option<(f64, f64)>> = cells.iter().map(|c| slot(xs, c[0].x0, c[c.len() - 1].x1)).collect();
+    let own_slot = |k: usize| slots[k].filter(|s| slots.iter().filter(|o| **o == Some(*s)).count() == 1);
+    for (k, cell) in cells.into_iter().enumerate() {
         let (x0, x1) = (cell[0].x0, cell[cell.len() - 1].x1);
         let text = joined(&cell);
         if text.split_whitespace().count() > MAX_LABEL_WORDS || cols.past_right_edge(x1) {
             return None;
         }
-        values += cell.iter().filter(|w| is_value(&w.text) && !is_year(&w.text)).count();
+        let figures = cell.iter().filter(|w| is_value(&w.text) && !is_year(&w.text)).count();
+        // Between the band's rules a figure inside a label (`Up to 1`) is
+        // label text: only a cell of figures alone is a value.
+        values += if xs.is_empty() { figures } else { usize::from(figures == cell.len()) };
         if x0 < cols.stub_edge() {
             if x1 > cols.stub_edge() + cols.slack() {
                 return None;
             }
-            placed.push(Placed { col: 0, group: false, text });
+            placed.push(Placed { col: 0, group: false, text, last: 0 });
+            continue;
+        }
+        let ruled = own_slot(k).map(|s| cols.in_slot(s)).filter(|c| !c.is_empty());
+        if let Some(ruled) = ruled {
+            let (col, last) = (ruled[0], ruled[ruled.len() - 1]);
+            placed.push(Placed { col, group: last > col, text, last });
             continue;
         }
         let spanned = cols.spanned(x0, x1);
         match spanned.first() {
             Some(&first) if spanned.len() > 1 => match own_column_labels(&cell, cols) {
                 Some(labels) => placed.extend(labels),
-                None => placed.push(Placed { col: first, group: true, text }),
+                None => placed.push(Placed { col: first, group: true, text, last: first }),
             },
-            _ => placed.push(Placed { col: cols.column_at(0.5 * (x0 + x1)), group: false, text }),
+            _ => {
+                let col = cols.column_at(0.5 * (x0 + x1));
+                placed.push(Placed { col, group: false, text, last: col });
+            }
         }
     }
     (!placed.is_empty() && values <= MAX_BAND_VALUES).then_some(placed)

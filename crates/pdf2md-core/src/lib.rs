@@ -185,6 +185,8 @@ mod regression_tests_header_grid;
 #[cfg(test)]
 mod regression_tests_column_numbers;
 #[cfg(test)]
+mod regression_tests_numbered_annex;
+#[cfg(test)]
 mod regression_tests_toc_leaders;
 #[cfg(test)]
 mod regression_tests_header_band;

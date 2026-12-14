@@ -6,7 +6,7 @@
 
 pub mod bordered;
 pub mod borderless;
-mod column_numbers;
+pub(crate) mod column_numbers;
 mod column_numbers_cells;
 pub mod consolidation;
 pub mod footnote_marks;
@@ -33,7 +33,7 @@ pub(crate) mod wrapped_stub_cells;
 
 pub use bordered::{extract_bordered_tables, extract_tables, recover_borderless_tables, recover_tables_with_grid};
 pub use borderless::extract_borderless_tables;
-pub use column_numbers::apply_column_number_model;
+pub use column_numbers::{apply_column_number_model, apply_column_number_model_with_rules};
 pub use footnote_marks::mark_cell_footnotes;
 pub use value_marks::mark_value_footnotes;
 pub use header_attach::attach_header_rows;

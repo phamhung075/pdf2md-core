@@ -24,18 +24,34 @@
 //! table replaces every table fragment inside the region; a fragment reaching
 //! outside it leaves the region alone.
 
-use super::column_numbers_cells::{band_cells, body_cells, Columns, Placed};
+use super::column_numbers_cells::{band_cells_ruled, body_cells, is_data_row, section_cells, Columns, Placed};
+#[cfg(test)]
+use super::column_numbers_cells::band_cells;
+use levels::header_rows;
+use rules::BandRules;
 use super::header_rows::{line_font_size, natural_line_pitch};
 use super::rulers::TableHit;
 use crate::layout::glyph_stream::Span;
-use crate::models::{BoundingBox, CELL_LINE_BREAK_PENDING};
+use crate::models::BoundingBox;
+#[cfg(test)]
+use crate::models::CELL_LINE_BREAK_PENDING;
 
 /// At most this many header-band lines sit above the number row.
 const MAX_BAND_LINES: usize = 12;
+/// ... and at most this many when the band's vertical rules cross them (a
+/// ruled band stacks its labels on many staggered baselines).
+const MAX_RULED_BAND_LINES: usize = 40;
 /// A header-band line sits at most this many em above the line below it.
 const MAX_BAND_GAP_EM: f64 = 3.0;
-/// A body line sits at most this many em below the line above it.
+/// ... and a line crossed by the band's vertical rules (a tier of its own,
+/// under a rule drawn below the spanners above it) this many.
+const MAX_RULED_GAP_EM: f64 = 4.0;
+/// A body line sits at most this many em below the line above it ...
 const MAX_ROW_GAP_EM: f64 = 2.5;
+/// ... and this many when it opens the body under the number row (a rule
+/// drawn under the number row closes the band with extra space) or is a
+/// block title (set apart from the blocks around it).
+const MAX_BLOCK_GAP_EM: f64 = 3.5;
 /// The body has at least this many lines with values.
 const MIN_VALUE_ROWS: usize = 2;
 /// A label-only line closer than this fraction of the body's row pitch to a
@@ -47,19 +63,26 @@ fn baseline(line: &[Span]) -> Option<f64> {
 }
 
 /// The header band above the number row at `numbers`, top to bottom.
-fn header_band(lines: &[Vec<Span>], numbers: usize, cols: &Columns) -> Vec<(usize, Vec<Placed>)> {
+fn header_band(lines: &[Vec<Span>], numbers: usize, cols: &Columns, rules: BandRules) -> Vec<(usize, Vec<Placed>)> {
     let mut band = Vec::new();
     let Some(mut below_y) = baseline(&lines[numbers]) else { return band };
+    let mut ruled_below = false;
     for j in (0..numbers).rev() {
-        if band.len() >= MAX_BAND_LINES {
-            break;
-        }
         let Some(y) = baseline(&lines[j]) else { break };
-        let gap = y - below_y;
-        if !(0.0..=MAX_BAND_GAP_EM * cols.size).contains(&gap) || !cols.same_size(line_font_size(&lines[j])) {
+        let xs = if ruled_below { rules.crossing_top_tier(y, cols.size, cols.stub_edge()) } else { rules.crossing(y, cols.size) };
+        ruled_below |= !xs.is_empty();
+        if band.len() >= if xs.is_empty() { MAX_BAND_LINES } else { MAX_RULED_BAND_LINES } {
             break;
         }
-        let Some(cells) = band_cells(&lines[j], cols) else { break };
+        let gap = y - below_y;
+        if gap < 0.0 || !cols.same_size(line_font_size(&lines[j])) {
+            break;
+        }
+        let Some(cells) = band_cells_ruled(&lines[j], cols, &xs) else { break };
+        let max_gap = if xs.is_empty() { MAX_BAND_GAP_EM } else { MAX_RULED_GAP_EM };
+        if gap > max_gap * cols.size {
+            break;
+        }
         band.push((j, cells));
         below_y = y;
     }
@@ -72,24 +95,35 @@ fn header_band(lines: &[Vec<Span>], numbers: usize, cols: &Columns) -> Vec<(usiz
 fn body_lines(lines: &[Vec<Span>], numbers: usize, cols: &Columns) -> Vec<(usize, Vec<String>)> {
     let mut body = Vec::new();
     let mut last_value = 0;
+    let mut extent: Option<(f64, f64)> = None;
     let Some(mut above_y) = baseline(&lines[numbers]) else { return body };
     for (i, line) in lines.iter().enumerate().skip(numbers + 1) {
         let Some(y) = baseline(line) else { break };
-        if above_y - y > MAX_ROW_GAP_EM * cols.size || !cols.same_size(line_font_size(line)) {
+        let section = section_cells(line, cols, extent);
+        let max_gap = if i == numbers + 1 || section.is_some() { MAX_BLOCK_GAP_EM } else { MAX_ROW_GAP_EM };
+        if above_y - y > max_gap * cols.size || !cols.same_size(line_font_size(line)) {
             break;
         }
         if Columns::from_number_row(line).is_some() {
             break;
         }
-        let Some(cells) = body_cells(line, cols) else { break };
+        let Some(cells) = section.or_else(|| body_cells(line, cols)) else { break };
         if has_values(&cells) {
             last_value = body.len() + 1;
+            extent = Some(widen(extent, line));
         }
         body.push((i, cells));
         above_y = y;
     }
     body.truncate(last_value);
     body
+}
+
+/// `extent` (`left`, `right`) widened to the text of `line`.
+fn widen(extent: Option<(f64, f64)>, line: &[Span]) -> (f64, f64) {
+    let (l, r) = extent.unwrap_or((f64::INFINITY, f64::NEG_INFINITY));
+    let l = line.iter().map(|s| s.x).fold(l, f64::min);
+    (l, line.iter().map(|s| s.x + s.advance).fold(r, f64::max))
 }
 
 fn has_values(row: &[String]) -> bool {
@@ -101,31 +135,6 @@ fn push_piece(cell: &mut String, piece: &str, sep: char) {
         cell.push(sep);
     }
     cell.push_str(piece);
-}
-
-/// Header rows from the band: the group labels (each in the first column it
-/// spans, the engine's colspan form) when there are any, then one row of the
-/// column labels, each column's stacked pieces joined by an in-cell break.
-fn header_rows(band: &[(usize, Vec<Placed>)], ncols: usize) -> Vec<Vec<String>> {
-    let mut group = vec![String::new(); ncols];
-    let mut leaf = vec![String::new(); ncols];
-    for (_, cells) in band {
-        let mut line_group = vec![String::new(); ncols];
-        let mut line_leaf = vec![String::new(); ncols];
-        for p in cells {
-            let target = if p.group { &mut line_group } else { &mut line_leaf };
-            push_piece(&mut target[p.col], &p.text, ' ');
-        }
-        for c in 0..ncols {
-            if !line_group[c].is_empty() {
-                push_piece(&mut group[c], &line_group[c], CELL_LINE_BREAK_PENDING);
-            }
-            if !line_leaf[c].is_empty() {
-                push_piece(&mut leaf[c], &line_leaf[c], CELL_LINE_BREAK_PENDING);
-            }
-        }
-    }
-    [group, leaf].into_iter().filter(|r| r.iter().any(|c| !c.is_empty())).collect()
 }
 
 /// Body rows: a label-only line set closer than a row step to a value line
@@ -174,12 +183,17 @@ pub(super) fn region_bbox(lines: &[Vec<Span>], start: usize, end: usize) -> Boun
 
 /// The table numbered by the row at `numbers`, or `None` when the row has too
 /// little body under it.
-fn rebuild(lines: &[Vec<Span>], numbers: usize, cols: &Columns) -> Option<TableHit> {
+fn rebuild(lines: &[Vec<Span>], numbers: usize, cols: &Columns, rules: BandRules) -> Option<TableHit> {
     let body = body_lines(lines, numbers, cols);
     if body.iter().filter(|(_, c)| has_values(c)).count() < MIN_VALUE_ROWS {
         return None;
     }
-    let band = header_band(lines, numbers, cols);
+    let band = header_band(lines, numbers, cols, rules);
+    // Bare numbers number a header's columns: with no band over them they
+    // are a data row.
+    if cols.bare && band.is_empty() {
+        return None;
+    }
     let start = band.first().map_or(numbers, |(j, _)| *j);
     let end = body.last()?.0;
     let mut rows = header_rows(&band, cols.ncols());
@@ -188,21 +202,42 @@ fn rebuild(lines: &[Vec<Span>], numbers: usize, cols: &Columns) -> Option<TableH
     Some(TableHit { start, end, rows, bbox: region_bbox(lines, start, end) })
 }
 
+/// Whether `line` is a row of column numbers (`(1) (2) ...` or `1 2 3 ...`).
+pub(crate) fn is_column_number_row(line: &[Span]) -> bool {
+    Columns::from_number_row(line).is_some()
+}
+
 /// Rebuild every column-numbered table on the page (see the module docs).
 /// Pages without a number row are returned unchanged.
-pub fn apply_column_number_model(lines: &[Vec<Span>], mut hits: Vec<TableHit>) -> Vec<TableHit> {
+pub fn apply_column_number_model(lines: &[Vec<Span>], hits: Vec<TableHit>) -> Vec<TableHit> {
+    apply_column_number_model_with_rules(lines, hits, &[])
+}
+
+/// [`apply_column_number_model`] with the page's vertical rule segments
+/// `(x, y0, y1)`: the rules drawn inside a header band state the column
+/// edges and which columns each label heads.
+pub fn apply_column_number_model_with_rules(lines: &[Vec<Span>], mut hits: Vec<TableHit>, vertical: &[(f64, f64, f64)]) -> Vec<TableHit> {
+    let rules = BandRules::new(vertical);
     let mut i = 0;
     while i < lines.len() {
-        let Some(cols) = Columns::from_number_row(&lines[i]) else {
+        let Some(mut cols) = Columns::from_number_row(&lines[i]) else {
             i += 1;
             continue;
         };
-        let Some(table) = rebuild(lines, i, &cols) else {
+        if let Some(y) = baseline(&lines[i]) {
+            cols.set_edges(&rules.crossing(y, cols.size));
+        }
+        let Some(table) = rebuild(lines, i, &cols, rules) else {
             i += 1;
             continue;
         };
         let overlaps = |h: &TableHit| h.start <= table.end && h.end >= table.start;
-        if hits.iter().filter(|h| overlaps(h)).any(|h| h.start < table.start || h.end > table.end) {
+        // A fragment running on below the body only through lines that are
+        // no rows of figures at the table's size (its notes, the next
+        // table's caption and labels) is a piece of this table.
+        let foreign = |l: &Vec<Span>| cols.same_size(line_font_size(l)) && is_data_row(l, &cols);
+        let notes_below = |h: &TableHit| !lines[table.end + 1..=h.end].iter().any(foreign);
+        if hits.iter().filter(|h| overlaps(h)).any(|h| h.start < table.start || (h.end > table.end && !notes_below(h))) {
             i += 1;
             continue;
         }
@@ -214,6 +249,14 @@ pub fn apply_column_number_model(lines: &[Vec<Span>], mut hits: Vec<TableHit>) -
     hits
 }
 
+#[path = "column_numbers_levels.rs"]
+mod levels;
+#[path = "column_numbers_rules.rs"]
+pub(super) mod rules;
+
 #[cfg(test)]
 #[path = "column_numbers_tests.rs"]
 mod tests;
+#[cfg(test)]
+#[path = "column_numbers_bare_tests.rs"]
+mod bare_tests;

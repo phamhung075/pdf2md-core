@@ -269,7 +269,7 @@ fn render_region(ctx: &RegionCtx, lines: &mut Vec<Vec<Span>>, prose_column: bool
     // replacing the fragments the passes above left (header band loose above
     // the table, body split at a wrapped stub label).
     let hits = if detect_tables {
-        crate::layout::tables::apply_column_number_model(&lines, hits)
+        crate::layout::tables::apply_column_number_model_with_rules(&lines, hits, vertical_segs)
     } else {
         hits
     };
