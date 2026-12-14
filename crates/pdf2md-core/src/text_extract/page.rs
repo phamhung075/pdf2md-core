@@ -213,11 +213,14 @@ pub(super) fn extract_page(
     // see `ctm_join`) reads in stream order, such as staff directories.
     let cm_fragmented = sig.cm_fragmented();
     let has_show = has_tj || has_tj_plain || sig.has_tj_plain;
-    let route_to_layout = if detect_tables {
+    let routed = if detect_tables {
         routes_with_tj_arm(true) || (has_show && cm_fragmented)
     } else {
         has_tj && !has_tj_plain && has_td
     };
+    let off_page = OffPage::new(doc, page_id); // see `OffPage` for the routing
+    let off_page_route = !routed && (has_show || has_quote || sig.has_tj_array || sig.has_quote) && off_page.get();
+    let route_to_layout = routed || off_page_route;
     let newly_routed = detect_tables && route_to_layout && !routes_with_tj_arm(false);
     // The `Tj`+`Td` / quote triggers were added by the layout batch. The
     // geometry engine can drop text held in rotated or Form-XObject content
@@ -261,7 +264,7 @@ pub(super) fn extract_page(
                         loses_digit_content(&walker, &pt.text)
                     };
                     let reordered = cm_routed && reorders_line_pairs(&walker, &pt.text);
-                    if (pt.tables == 0 && !cm_routed) || lost_digits || reordered {
+                    if ((pt.tables == 0 && !cm_routed) || lost_digits || reordered) && !off_page_route {
                         return (
                             Ok((
                                 PageText {
@@ -342,7 +345,7 @@ pub(super) fn extract_page(
                     .iter()
                     .map(|b| b.text.split_whitespace().count())
                     .sum();
-                if text_words >= 2 || (text_words > 0 && block_words < 5) {
+                if text_words >= 2 || (text_words > 0 && block_words < 5) || (block_words == 0 && off_page.get()) {
                     return (
                         Ok((
                             PageText {

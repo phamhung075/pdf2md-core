@@ -247,6 +247,10 @@ mod regression_tests_sideways_footer;
 #[cfg(test)]
 mod regression_tests_sideways_rules;
 #[cfg(test)]
+mod page_box_fixture;
+#[cfg(test)]
+mod regression_tests_page_box;
+#[cfg(test)]
 mod regression_tests_open_ruled;
 #[cfg(test)]
 mod regression_tests_footnoted_years;

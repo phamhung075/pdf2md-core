@@ -214,6 +214,9 @@ pub(super) fn extract_marked_content(doc: &Document, page_id: ObjectId) -> HashM
 
     // `/ActualText` marked content replaces the text of the glyphs it wraps.
     let chain = crate::text_extract::resource_dicts(doc, page_id);
+    // The walk stays in user space (identity CTM); what it draws outside the
+    // page's visible box is not on the page.
+    let visible = visible_box(doc, page_id, &Mtx::ID);
     let mut actual_text = ActualTextTracker::default();
 
     for op in &content.operations {
@@ -309,7 +312,7 @@ pub(super) fn extract_marked_content(doc: &Document, page_id: ObjectId) -> HashM
                 let eff = own_mcid.map(|m| m as usize).or_else(|| target(&mcid_stack));
                 let adv = emit_show(&fonts_info, cur_font, &op.operands, &tm, &ctm, tfs, hz, tc, tw, &mut |s: &Span| {
                     if let Some(m) = eff {
-                        add_rewritten_span(&mut map, m, s, &mut actual_text);
+                        add_rewritten_span(&mut map, m, s, &mut actual_text, visible);
                     }
                 });
                 tm.pre_mul(&Mtx::translate(adv, 0.0));
@@ -324,7 +327,7 @@ pub(super) fn extract_marked_content(doc: &Document, page_id: ObjectId) -> HashM
                 let eff = own_mcid.map(|m| m as usize).or_else(|| target(&mcid_stack));
                 let adv = emit_show(&fonts_info, cur_font, &op.operands, &tm, &ctm, tfs, hz, tc, tw, &mut |s: &Span| {
                     if let Some(m) = eff {
-                        add_rewritten_span(&mut map, m, s, &mut actual_text);
+                        add_rewritten_span(&mut map, m, s, &mut actual_text, visible);
                     }
                 });
                 tm.pre_mul(&Mtx::translate(adv, 0.0));
@@ -338,9 +341,19 @@ pub(super) fn extract_marked_content(doc: &Document, page_id: ObjectId) -> HashM
 
 /// Add one decoded run to its MCID after `/ActualText` substitution: the open
 /// span's replacement for its first run, nothing for the runs after it.
-fn add_rewritten_span(map: &mut HashMap<usize, McidText>, mcid: usize, s: &Span, tracker: &mut ActualTextTracker) {
+/// A run off the page's visible box still consumes its replacement, but adds nothing.
+fn add_rewritten_span(
+    map: &mut HashMap<usize, McidText>,
+    mcid: usize,
+    s: &Span,
+    tracker: &mut ActualTextTracker,
+    visible: Option<BoxRect>,
+) {
     let mut run = s.clone();
     if tracker.rewrite(&mut run.text) && run.text.is_empty() {
+        return;
+    }
+    if visible.is_some_and(|b| !span_on_page(s, b)) {
         return;
     }
     map.entry(mcid).or_default().add_span(&run);

@@ -24,6 +24,8 @@ mod signals;
 pub(crate) use signals::*;
 mod upright;
 use upright::*;
+mod page_box;
+pub(crate) use page_box::*;
 mod extract;
 mod region_render;
 use region_render::*;

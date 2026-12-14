@@ -285,3 +285,25 @@ pub(crate) fn reorders_line_pairs(walker: &str, layout: &str) -> bool {
     let split = judged - kept;
     split >= MIN_SPLIT_LINE_PAIRS && split * SPLIT_SHARE_DEN >= judged && judged * JUDGED_SHARE_DEN >= w.len()
 }
+
+/// Whether a page draws text outside its visible box: a spread exported page
+/// by page, a cover with its spine and back. The string walker reads every run
+/// wherever it lands, so its text is not the page's: a page the walker would
+/// read goes to the geometry engine, which clips to the box, and keeps its
+/// output (no fallback to the walker); a geometry page whose clipped output is
+/// empty stays empty. Asked lazily, once: it costs one glyph walk.
+pub(super) struct OffPage<'a> {
+    doc: &'a Document,
+    page_id: ObjectId,
+    known: std::cell::OnceCell<bool>,
+}
+
+impl<'a> OffPage<'a> {
+    pub(super) fn new(doc: &'a Document, page_id: ObjectId) -> Self {
+        OffPage { doc, page_id, known: std::cell::OnceCell::new() }
+    }
+
+    pub(super) fn get(&self) -> bool {
+        *self.known.get_or_init(|| crate::layout::page_off_page_runs(self.doc, self.page_id) > 0)
+    }
+}

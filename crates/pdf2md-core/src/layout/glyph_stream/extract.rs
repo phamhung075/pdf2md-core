@@ -31,10 +31,22 @@ struct GlyphPrefix {
     budget_exhausted: bool,
 }
 
-/// Runs the shared glyph prefix: resource chain, font table, bounded content
-/// decode, page display size, and the glyph walk — stopping before any vertical
-/// rotation, partitioning, table or layout work.
-fn extract_glyph_prefix(doc: &Document, page_id: ObjectId) -> Result<GlyphPrefix, String> {
+/// One page's glyph walk clipped to its visible box (see [`page_box`]),
+/// with the page facts the prefix reports alongside it.
+struct PageWalk {
+    walk: GlyphWalk,
+    page_height: f64,
+    page_width: f64,
+    has_fonts: bool,
+    text_ops_seen: bool,
+    budget_exhausted: bool,
+    /// Text runs drawn outside the visible box and dropped.
+    off_page_runs: usize,
+}
+
+/// Resource chain, font table, bounded content decode, page display size and
+/// the glyph walk, clipped to the page's visible box.
+fn walk_page(doc: &Document, page_id: ObjectId) -> Result<PageWalk, String> {
     let chain = crate::text_extract::resource_dicts(doc, page_id);
     let mut raw_fonts: std::collections::BTreeMap<Vec<u8>, &Dictionary> =
         std::collections::BTreeMap::new();
@@ -54,7 +66,7 @@ fn extract_glyph_prefix(doc: &Document, page_id: ObjectId) -> Result<GlyphPrefix
     font_cache.insert(font_key, build_glyph_font_table(doc, &raw_fonts));
     let mut text_ops_seen = false;
     let mut budget = GlyphBudget::new();
-    let walk = walk_glyphs(
+    let mut walk = walk_glyphs(
         doc,
         &chain,
         &content.operations,
@@ -66,6 +78,31 @@ fn extract_glyph_prefix(doc: &Document, page_id: ObjectId) -> Result<GlyphPrefix
         &mut font_cache,
         PaintState::page(),
     );
+    // What the content stream draws outside the visible box is not on the page.
+    let off_page_runs = visible_box(doc, page_id, &init_ctm).map_or(0, |b| clip_walk_to_box(&mut walk, b));
+    Ok(PageWalk {
+        walk,
+        page_height,
+        page_width,
+        has_fonts,
+        text_ops_seen,
+        budget_exhausted: budget.exhausted || content_truncated,
+        off_page_runs,
+    })
+}
+
+/// Number of text runs the page's content stream draws outside its visible
+/// box (0 when the page cannot be walked). The string walker cannot tell where
+/// a run lands, so a page with any such run is read by the geometry engine.
+pub(crate) fn page_off_page_runs(doc: &Document, page_id: ObjectId) -> usize {
+    walk_page(doc, page_id).map_or(0, |p| p.off_page_runs)
+}
+
+/// Runs the shared glyph prefix: [`walk_page`], then the span clean-ups —
+/// stopping before any vertical rotation, partitioning, table or layout work.
+fn extract_glyph_prefix(doc: &Document, page_id: ObjectId) -> Result<GlyphPrefix, String> {
+    let PageWalk { walk, page_height, page_width, has_fonts, text_ops_seen, budget_exhausted, .. } =
+        walk_page(doc, page_id)?;
     let GlyphWalk {
         mut spans,
         occluders,
@@ -98,7 +135,7 @@ fn extract_glyph_prefix(doc: &Document, page_id: ObjectId) -> Result<GlyphPrefix
         page_width,
         has_fonts,
         text_ops_seen,
-        budget_exhausted: budget.exhausted || content_truncated,
+        budget_exhausted,
     })
 }
 

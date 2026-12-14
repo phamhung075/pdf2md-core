@@ -19,7 +19,7 @@ pub use ast::{AstNode, LayoutAST};
 pub use glyph_stream::{
     build_lines, extract_page_glyphs, page_glyph_spans, page_height_of, PageSpans, Span,
 };
-pub(crate) use glyph_stream::{mtx_from, num, page_occluded_text, Mtx};
+pub(crate) use glyph_stream::{mtx_from, num, page_occluded_text, page_off_page_runs, Mtx};
 pub use latex_math::{
     detect_fractions, math_inline_for_line, render_math, render_math_line, spans_from_textline,
     synthesize_block_text, synthesize_line_expr, synthesize_spans_math, FractionHit, LatexExpr,
