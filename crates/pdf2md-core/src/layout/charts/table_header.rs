@@ -16,8 +16,14 @@
 //! ticks: that is a table body, and its header is no axis. Rows are followed
 //! down from the axis while each lies within a normal row gap of the one
 //! above, so a separate table further down the page cannot veto a chart.
+//! A value is a tick-shaped number or a figure only projection tables print:
+//! a fraction or a figure with the previous forecast in brackets (`2 (1¾)`).
+//! Decimal-comma figures stay out: the indicator tables that print them set
+//! flags in the column gaps (`(p) 2,21`), a layout no table pass reads cell
+//! by cell.
 
 use super::tokens::{tick_value, Tok};
+use crate::layout::tables::wrapped_stub_cells::is_projection_figure;
 
 /// Two tokens share a row when their baselines are this close, in em.
 const ROW_TOL_EM: f64 = 0.35;
@@ -63,7 +69,7 @@ pub(super) fn heads_value_rows(axis: &[usize], pitch: f64, toks: &[Tok]) -> bool
         }
         prev = row[0].y;
         let labelled = row.iter().any(|t| t.x1 <= left && tick_value(&t.text).is_none());
-        let values = row.iter().filter(|t| tick_value(&t.text).is_some()).collect::<Vec<_>>();
+        let values = row.iter().filter(|t| tick_value(&t.text).is_some() || is_projection_figure(&t.text)).collect::<Vec<_>>();
         let filled = ticks.iter().filter(|tick| values.iter().any(|v| aligned(tick, v))).count();
         if labelled && filled >= need {
             body += 1;
@@ -73,4 +79,42 @@ pub(super) fn heads_value_rows(axis: &[usize], pitch: f64, toks: &[Tok]) -> bool
         }
     }
     false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SIZE: f64 = 7.5;
+    const YEARS: [(&str, f64); 5] = [("2014", 280.3), ("2015", 311.5), ("2016", 339.8), ("2017", 371.0), ("2018", 399.4)];
+
+    fn tok(text: &str, x1: f64, y: f64) -> Tok {
+        let x0 = x1 - 0.5 * SIZE * text.chars().count() as f64;
+        Tok { text: text.into(), x0, x1, y, size: SIZE, bold: false, line: 0, span_lo: 0, span_hi: 0 }
+    }
+
+    /// Year heads over three labelled rows of `values` (one per year).
+    fn heads(values: [&str; 5]) -> bool {
+        let mut toks: Vec<Tok> = YEARS.iter().map(|(y, x)| tok(y, *x, 598.0)).collect();
+        for k in 0..3 {
+            let y = 572.0 - 15.0 * k as f64;
+            toks.push(tok("Country", 120.0, y));
+            toks.extend(YEARS.iter().zip(values).map(|((_, x), v)| tok(v, *x, y)));
+        }
+        let axis: Vec<usize> = (0..YEARS.len()).collect();
+        heads_value_rows(&axis, 30.0, &toks)
+    }
+
+    #[test]
+    fn tick_shaped_and_projection_figures_are_table_values() {
+        assert!(heads(["63.2", "63.5", "63.7", "63.8", "64.2"]));
+        assert!(heads(["2 (1¾)", "2¼", "2 (2)", "2¼ (2¼)", "1¾"]));
+    }
+
+    /// Decimal-comma figures do not veto the axis: the indicator tables that
+    /// print them set flags in the column gaps, which no table pass reads.
+    #[test]
+    fn decimal_comma_figures_do_not_veto_an_axis() {
+        assert!(!heads(["63,2", "63,5", "63,7", "63,8", "64,2"]));
+    }
 }

@@ -273,6 +273,15 @@ fn render_region(ctx: &RegionCtx, lines: &mut Vec<Vec<Span>>, prose_column: bool
     } else {
         hits
     };
+    // Row labels wrapped in a narrow stub column, the row's figures on the
+    // label's first line, split the generic grid at every run of label lines
+    // and leave the header band above loose; that region is rebuilt with each
+    // label joined to its row and the band as the header.
+    let hits = if detect_tables {
+        crate::layout::tables::apply_wrapped_stub_model(&lines, hits, underline_segs)
+    } else {
+        hits
+    };
     // A header band framed by two full-width rules right above the body states
     // the table's column labels; band lines the passes above left outside the
     // table are folded back into its header rows.

@@ -28,6 +28,8 @@ pub mod ruled_frame;
 pub mod rule_bands;
 pub mod rulers;
 pub mod validation;
+mod wrapped_stub;
+pub(crate) mod wrapped_stub_cells;
 
 pub use bordered::{extract_bordered_tables, extract_tables, recover_borderless_tables, recover_tables_with_grid};
 pub use borderless::extract_borderless_tables;
@@ -43,6 +45,7 @@ pub(crate) use leader_rows::{is_dot, leader_run};
 pub use ledger::{apply_ledger_model, apply_ledger_model_with_rules};
 pub use ruled_frame::{apply_ruled_frame_model, apply_ruled_frame_model_with_rules};
 pub use rule_bands::apply_rule_band_model;
+pub use wrapped_stub::apply_wrapped_stub_model;
 pub use rulers::{find_gap_tables, find_tables, scan_aligned_grids, table_rulers, RowInfo, TableHit, WordTok};
 
 mod groups;

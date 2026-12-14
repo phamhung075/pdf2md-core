@@ -258,3 +258,9 @@ mod regression_tests_release_marks;
 mod regression_tests_cell_padding;
 #[cfg(test)]
 mod regression_tests_no_data_marks;
+#[cfg(test)]
+mod regression_tests_wrapped_stubs;
+#[cfg(test)]
+mod regression_tests_wrapped_stub_guards;
+#[cfg(test)]
+mod regression_tests_wrapped_stub_rules;

@@ -122,6 +122,16 @@ fn with_list_runs(line: &[Span], i: usize, mark: String, label_size: f64) -> Opt
     Some(text)
 }
 
+/// Left edges of the footnote marks raised over a word in `line` that
+/// [`mark_cell_footnotes`] cannot set as marks (`19/09¹`: not a word it
+/// reads): in a cell such a mark reads as one more digit.
+pub(super) fn unset_marks_x(line: &[Span]) -> impl Iterator<Item = f64> + '_ {
+    line.iter().enumerate().skip(1).filter(|(i, s)| {
+        let word = &line[i - 1];
+        is_mark_text(&compact_mark(&s.text)) && raised_as_mark(s.size, word.size, s.y - word.y) && base_word(line, *i, word.size.max(0.1)).is_none()
+    }).map(|(_, s)| s.x)
+}
+
 /// Is a run of `mark_size` whose baseline sits `rise` above a label of
 /// `label_size` set as a marker: smaller and raised by [`MIN_RISE_EM`], or
 /// at the label's own size and raised by [`MIN_FULL_SIZE_RISE_EM`]; never

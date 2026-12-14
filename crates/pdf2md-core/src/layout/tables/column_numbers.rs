@@ -163,7 +163,7 @@ fn body_rows(lines: &[Vec<Span>], body: &[(usize, Vec<String>)], size: f64) -> V
     rows
 }
 
-fn region_bbox(lines: &[Vec<Span>], start: usize, end: usize) -> BoundingBox {
+pub(super) fn region_bbox(lines: &[Vec<Span>], start: usize, end: usize) -> BoundingBox {
     let spans = lines[start..=end].iter().flatten();
     let x0 = spans.clone().map(|s| s.x).fold(f64::INFINITY, f64::min);
     let x1 = spans.clone().map(|s| s.x + s.advance).fold(f64::NEG_INFINITY, f64::max);
