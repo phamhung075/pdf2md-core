@@ -282,3 +282,51 @@ fn words_a_hair_apart_over_a_gutter_stay_one_label() {
     let out = attach_rule_framed_header_bands(&page_with(band, 4, [200.0, 224.0]), vec![hit(2, 5, 4)], &rules_at(FRAME.0, FRAME.1));
     assert_eq!(out[0].rows[0], ["", "Group pct", ""]);
 }
+
+/// A boxed table of `above_cols` columns stacked over the fixture's table,
+/// its last row right over the rule at 700, then the `band` lines between
+/// that rule and the next box's top rule (670): the two hits.
+fn stacked(above_cols: usize, band: Vec<Vec<Span>>) -> (Vec<Vec<Span>>, Vec<TableHit>, Vec<(f64, f64, f64)>) {
+    let mut lines: Vec<Vec<Span>> = (0..4).map(|k| line(&[(&format!("Above{k}"), 52.0), ("1,234", 200.0), ("5.6", 300.0)], 732.0 - PITCH * k as f64)).collect();
+    let n = band.len();
+    lines.extend(band);
+    let lines = page_with(lines, 4, [200.0, 300.0]);
+    let mut above = hit(0, 3, 4);
+    above.rows = (0..4).map(|k| (0..above_cols).map(|c| format!("a{k}{c}")).collect()).collect();
+    above.bbox = BoundingBox::new(52.0, 702.0, 320.0, 732.0);
+    let mut rules = rules_at(FRAME.0, FRAME.1);
+    rules.push((750.0, FRAME.0, FRAME.1));
+    (lines, vec![above, hit(4 + n, 7 + n, 4)], rules)
+}
+
+fn title_line() -> Vec<Span> {
+    line(&[("Panel title", 52.0), ("per cent change", 300.0)], 682.0)
+}
+
+/// BoJ Tankan p8: boxed tables of the same columns stacked in a column, each
+/// under its panel title and unit note. The rule closing the table above
+/// (its last row right over it) is no band's top: the title line between it
+/// and the next box's top rule stays outside the next table.
+#[test]
+fn a_rule_closing_the_table_above_is_no_band_top() {
+    let (lines, hits, rules) = stacked(3, vec![title_line()]);
+    let out = attach_rule_framed_header_bands(&lines, hits, &rules);
+    assert_eq!(out.len(), 2, "{out:?}");
+    assert_eq!(out[1].start, 5, "title attached as a header band: {:?}", out[1].rows);
+}
+
+/// Under a table of other columns the line is the next table's own header.
+#[test]
+fn a_band_under_a_table_of_other_columns_is_attached() {
+    let (lines, hits, rules) = stacked(4, vec![title_line()]);
+    let out = attach_rule_framed_header_bands(&lines, hits, &rules);
+    assert_eq!(out[1].start, 4, "{:?}", out[1].rows);
+}
+
+/// A band of two lines under the same columns is a header, not a title.
+#[test]
+fn a_two_line_band_under_a_stacked_table_is_attached() {
+    let (lines, hits, rules) = stacked(3, vec![line(&[("Group", 200.0)], 690.0), title_line()]);
+    let out = attach_rule_framed_header_bands(&lines, hits, &rules);
+    assert_eq!(out[1].start, 4, "{:?}", out[1].rows);
+}

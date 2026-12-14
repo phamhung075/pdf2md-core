@@ -120,6 +120,10 @@ struct Frame {
     /// Outer edges implied by a capping header rule, not drawn (see
     /// [`open_edges`]).
     open: bool,
+    /// Outer edges the in-band crossing rules restore on a side the frame
+    /// leaves open, to prepend and to append (see [`open_edges`]): added to
+    /// the table the frame builds only, never to the frame that is judged.
+    restored: (Vec<f64>, Vec<f64>),
 }
 
 impl Frame {
@@ -301,6 +305,7 @@ pub fn apply_ruled_frame_model_with_rules(
     // stacked below it is cut back into one hit per box first.
     let hits = split_stacked_hits(lines, hits, &frames, &rules);
     let side_by_side = side_by_side_flags(&frames);
+    let built_frames: Vec<Frame> = frames.iter().map(Frame::as_built).collect();
     t(|| {
         format!(
             "hits_in={:?}",
@@ -341,7 +346,6 @@ pub fn apply_ruled_frame_model_with_rules(
         //    word gaps, so each frame rebuilds its own half (side by side).
         //  * None: only a substantial grid builds a table on its own, never a
         //    box or a prose strip.
-        let (fx0, fx1) = (frame.boundaries[0], frame.boundaries[frame.ncols()]);
         // A grid that closes every row with a drawn rule states its rows as
         // exactly as its columns: it is read cell by cell (see `ruled_grid`).
         // Only where the first pass missed drawn columns (a fed hit narrower
@@ -412,13 +416,16 @@ pub fn apply_ruled_frame_model_with_rules(
         // each, and only when every box holds one. The fold guard above is
         // skipped for such a frame, so each box instead keeps a wrapped cell
         // together by its own drawn row rules.
+        // The table is built on the frame with its restored outer edges.
+        let shape = &built_frames[fi];
+        let (fx0, fx1) = (shape.boundaries[0], shape.boundaries[shape.ncols()]);
         let row_rules = |side: &Frame| {
             if frame.gutters.is_empty() { Vec::new() } else { row_rules_of(side, horizontal_rules) }
         };
         let built = if ruled {
-            build_ruled_grid_table(lines, frame, &grid_rules).map(|hit| vec![hit])
+            build_ruled_grid_table(lines, shape, &grid_rules).map(|hit| vec![hit])
         } else {
-            frame.sides().iter().map(|side| build_frame_table(lines, side, &row_rules(side))).collect::<Option<Vec<_>>>()
+            shape.sides().iter().map(|side| build_frame_table(lines, side, &row_rules(side))).collect::<Option<Vec<_>>>()
         };
         let Some(built) = built else {
             t(|| "skip: build_frame_table returned None".to_string());
@@ -431,7 +438,7 @@ pub fn apply_ruled_frame_model_with_rules(
         // A frame no hit fed whose rules stop at the header band must not cut
         // off the text-aligned table running on below it: the rows below it
         // are scanned as the body that header heads.
-        let built = if covered.is_empty() { with_body_below(lines, &frames, fi, &hits, built) } else { built };
+        let built = if covered.is_empty() { with_body_below(lines, &built_frames, fi, &hits, built) } else { built };
         let end = built.iter().map(|h| h.end).max().unwrap_or(end);
         // A single re-cut must not start below the hit it replaces (its header
         // would fall outside the new range) or end above it.

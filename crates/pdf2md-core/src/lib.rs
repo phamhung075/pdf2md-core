@@ -173,6 +173,8 @@ mod regression_tests_annex_concluded;
 #[cfg(test)]
 mod regression_tests_ruled_report_tables;
 #[cfg(test)]
+mod regression_tests_exhibit_tables;
+#[cfg(test)]
 mod regression_tests_actual_text;
 #[cfg(test)]
 mod regression_tests_rule_bands;

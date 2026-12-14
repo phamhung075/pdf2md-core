@@ -104,3 +104,18 @@ fn a_table_caption_repeated_on_continuation_pages_is_content() {
     let all: String = pages.iter().map(|(_, c)| c.as_str()).collect();
     assert_eq!(all.matches("Table B-2.").count(), PAGES as usize, "{all}");
 }
+
+/// An exhibit's caption (a statistical release numbering its tables as
+/// exhibits, FT-900 Exhibit 4) and its unit lines repeated word for word on
+/// its continuation pages: content like a table caption, so a continuation
+/// that stays a table of its own keeps its title.
+#[test]
+fn an_exhibit_caption_repeated_on_continuation_pages_is_content() {
+    const CAPTION: &str = "## Exhibit 4. Synthetic Trade by Country and Area: 2026\nIn millions of dollars.\n(X) Not applicable.";
+    let mut pages: Vec<(u32, String)> = (1..=PAGES)
+        .map(|i| (i, format!("- {i} -\n\n{CAPTION}\n\n| Country | Total |\n| --- | --- |\n| Area {i} | 7,739 |\n\nNote paragraph {i}.\n\nSource paragraph {i}.\n\nFootnotes {i}.\n\n")))
+        .collect();
+    collapse_repeated_furniture_blocks(&mut pages);
+    let all: String = pages.iter().map(|(_, c)| c.as_str()).collect();
+    assert_eq!(all.matches("Exhibit 4.").count(), PAGES as usize, "{all}");
+}

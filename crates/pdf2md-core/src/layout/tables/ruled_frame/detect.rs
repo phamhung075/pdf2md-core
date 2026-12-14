@@ -7,7 +7,7 @@
 //! table model built from a detected frame.
 
 use super::gutter::gutter_columns;
-use super::open_edges::open_edges;
+use super::open_edges::{open_edges, restored_edges};
 use super::{t, Frame, EDGE_EPS_PT};
 use crate::layout::glyph_stream::Span;
 use crate::layout::tables::rulers::line_words;
@@ -238,21 +238,28 @@ pub(super) fn find_frames(
         let mut boundaries: Vec<f64> = members.iter().map(|r| r.0).collect();
         let mut rule_spans: Vec<(f64, f64)> = members.iter().map(|r| (r.1, r.2)).collect();
         let mut open = false;
+        let (left_open, right_open);
         if let Some(r) = adopt_left {
             boundaries.insert(0, r.0);
             rule_spans.insert(0, (r.1, r.2));
+            (left_open, right_open) = (false, true);
         } else {
             // No outer rule: a capping header rule may state the outer value
             // columns the interior rules leave open (see [`open_edges`]).
             let (left, right) = open_edges(lines, &boundaries, lo, hi, horizontal_rules);
             open = !left.is_empty() || !right.is_empty();
+            (left_open, right_open) = (left.is_empty(), right.is_empty());
             boundaries.splice(0..0, left.iter().copied());
             rule_spans.splice(0..0, left.iter().map(|_| (lo, hi)));
             boundaries.extend(&right);
             rule_spans.extend(right.iter().map(|_| (lo, hi)));
         }
+        // A side still open may be closed by an in-band rule crossing every
+        // column rule (a boxed header's bottom rule, the body's closing rule).
+        let (left, right) = restored_edges(lines, &boundaries, lo, hi, horizontal_rules);
+        let restored = (if left_open { left } else { Vec::new() }, if right_open { right } else { Vec::new() });
         let gutters = gutter_columns(lines, &boundaries, lo, hi, horizontal_rules);
-        let mut frame = Frame { boundaries, lo, hi, gutters, rule_spans, open };
+        let mut frame = Frame { boundaries, lo, hi, gutters, rule_spans, open, restored };
         frame.widen_to_sides();
         candidates.push(frame);
     }
@@ -320,3 +327,7 @@ pub(super) fn find_frames(
     }
     chosen
 }
+
+#[cfg(test)]
+#[path = "detect_restored_tests.rs"]
+mod restored_tests;

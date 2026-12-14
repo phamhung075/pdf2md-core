@@ -184,6 +184,7 @@ fn frame() -> super::Frame {
         hi: NESTED_TOP,
         gutters: Vec::new(),
         open: false,
+        restored: (Vec::new(), Vec::new()),
     }
 }
 

@@ -21,7 +21,7 @@
 //! space; a raised mark is set on the label it follows.
 
 use super::super::footnote_marks::{is_raised_mark, is_raised_on, with_mark, PlacedWord};
-use super::{band_line_cells, column_of, spanned, Cell, Rule, FRAME_SLACK_PT, RUN_GAP_EM, SAME_RULE_Y_PT};
+use super::{band_line_cells, column_of, is_value, line_words, spanned, Cell, Rule, FRAME_SLACK_PT, RUN_GAP_EM, SAME_RULE_Y_PT};
 use crate::layout::charts::holds_placeholder;
 use crate::layout::glyph_stream::Span;
 
@@ -257,8 +257,10 @@ pub(super) fn tile_by(labels: &[(f64, f64)], bounds: &[f64], slack: &[f64], valu
 /// right of its cell's left edge, and a gutter's middle would cut its
 /// neighbour's cell short. Values centred under their labels leave a slot's
 /// centre right of its column's: a group may also be centred on its columns'
-/// values.
-fn first_columns(groups: &[Label], cols: &[(f64, f64)], rules: &[Rule]) -> Vec<Option<usize>> {
+/// values. The slots are read on the columns' value `extents` (see
+/// [`value_extents`]): a revision mark set after a column's values does not
+/// push the next slot's start under the next column's head.
+fn first_columns(groups: &[Label], cols: &[(f64, f64)], extents: &[(f64, f64)], rules: &[Rule]) -> Vec<Option<usize>> {
     let mut firsts: Vec<Option<usize>> = groups.iter().map(|g| spanned(&g.cell, cols).first().copied().or_else(|| column_of(&g.cell, cols, false))).collect();
     for (k, rule) in rules.iter().enumerate() {
         let mut on: Vec<usize> = (0..groups.len()).filter(|&g| rule_below(rules, groups[g].center(), groups[g].y) == Some(k)).collect();
@@ -266,15 +268,18 @@ fn first_columns(groups: &[Label], cols: &[(f64, f64)], rules: &[Rule]) -> Vec<O
         let under: Vec<usize> = (0..cols.len()).filter(|&c| covers(rule, 0.5 * (cols[c].0 + cols[c].1))).collect();
         let (Some(&a), false) = (under.first(), on.is_empty()) else { continue };
         let mut bounds = vec![rule.1];
-        bounds.extend(under[..under.len() - 1].iter().map(|&c| cols[c].1));
+        bounds.extend(under[..under.len() - 1].iter().map(|&c| extents[c].1));
         bounds.push(rule.2);
         let mut slack = vec![0.0];
-        slack.extend(under.windows(2).map(|p| (cols[p[1]].0 - cols[p[0]].1).max(0.0)));
+        slack.extend(under.windows(2).map(|p| (extents[p[1]].0 - extents[p[0]].1).max(0.0)));
         slack.push(0.0);
         let labels: Vec<(f64, f64)> = on.iter().map(|&g| (groups[g].cell.0, groups[g].cell.1)).collect();
-        let values: Vec<(f64, f64)> = under.iter().map(|&c| cols[c]).collect();
+        let values: Vec<(f64, f64)> = under.iter().map(|&c| extents[c]).collect();
         if let Some(tiled) = tile_by(&labels, &bounds, &slack, &values) {
-            for (g, first) in on.into_iter().zip(tiled) {
+            // The stub column is a label's slot only when the label is over
+            // it: a rule drawn across the stub too (the upper line of a
+            // double rule closing the band) leaves the stub its own slot.
+            for (g, first) in on.into_iter().zip(tiled).filter(|&(g, first)| a + first != 0 || spanned(&groups[g].cell, cols).contains(&0)) {
                 firsts[g] = Some(a + first);
             }
         }
@@ -309,14 +314,33 @@ fn push(cell: &mut String, text: &str) {
     cell.push_str(text.trim());
 }
 
+/// Per column of `cols`, the extent of the `body` value words centred in it,
+/// or the column itself when it holds none. A revision mark "(R)" set against
+/// some values widens a column's text a few points under the next column's
+/// head, not its values: the head is still its own column's leaf.
+fn value_extents(body: &[Vec<Span>], cols: &[(f64, f64)]) -> Vec<(f64, f64)> {
+    let mut extents: Vec<Option<(f64, f64)>> = vec![None; cols.len()];
+    for w in body.iter().flat_map(|l| line_words(l)).filter(|w| is_value(&w.text)) {
+        let centre = 0.5 * (w.x0 + w.x1);
+        if let Some(k) = cols.iter().position(|c| (c.0..=c.1).contains(&centre)) {
+            let e = extents[k].get_or_insert((w.x0, w.x1));
+            *e = (e.0.min(w.x0), e.1.max(w.x1));
+        }
+    }
+    extents.into_iter().zip(cols).map(|(e, &c)| e.unwrap_or(c)).collect()
+}
+
 /// The band's header rows by level (see the module docs), or `None` when no
-/// label in it is a spanner or a chart's placeholder sits among its lines.
-pub(super) fn leveled_rows(lines: &[Vec<Span>], cols: &[(f64, f64)], rules: &[Rule], math: bool) -> Option<Vec<Vec<String>>> {
+/// label in it is a spanner or a chart's placeholder sits among its lines. A
+/// label spans the value columns its words overlap the `body` values of (see
+/// [`value_extents`]).
+pub(super) fn leveled_rows(lines: &[Vec<Span>], body: &[Vec<Span>], cols: &[(f64, f64)], rules: &[Rule], math: bool) -> Option<Vec<Vec<String>>> {
     // A chart's placeholder line the line builder put inside the band must
     // stay a row of its own: its text splices in where it stands.
     if lines.iter().flatten().any(|s| holds_placeholder(&s.text)) {
         return None;
     }
+    let values = value_extents(body, cols);
     let mut groups: Vec<Label> = Vec::new();
     let mut leaves: Vec<Cell> = Vec::new();
     for row in rows_of(marked_spans(lines, math), lines.len()) {
@@ -325,7 +349,7 @@ pub(super) fn leveled_rows(lines: &[Vec<Span>], cols: &[(f64, f64)], rules: &[Ru
             let y = on_cell.iter().map(|s| s.y).fold(f64::INFINITY, f64::min);
             let size = on_cell.iter().map(|s| s.size).fold(0.0, f64::max);
             let cx = 0.5 * (cell.0 + cell.1);
-            let value_cols = spanned(&cell, cols).into_iter().filter(|&c| c > 0).count();
+            let value_cols = spanned(&cell, &values).into_iter().filter(|&c| c > 0).count();
             let spanner = rule_below(rules, cx, y).is_some() || value_cols >= GROUP_SPAN_COLS;
             let centred = |g: &Label| (cx - g.center()).abs() <= CENTRED_UNDER_FRAC * (g.cell.1 - g.cell.0);
             if let Some(g) = stacked_on(&groups, &cell, y, rules).filter(|&g| spanner || centred(&groups[g])) {
@@ -342,7 +366,7 @@ pub(super) fn leveled_rows(lines: &[Vec<Span>], cols: &[(f64, f64)], rules: &[Ru
     if groups.is_empty() {
         return None;
     }
-    let firsts = first_columns(&groups, cols, rules);
+    let firsts = first_columns(&groups, cols, &values, rules);
     let mut levels: Vec<usize> = groups.iter().map(|g| level(rules, g.y)).collect();
     levels.sort_unstable_by(|a, b| b.cmp(a));
     levels.dedup();

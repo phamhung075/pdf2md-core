@@ -18,6 +18,10 @@ const CAPTION_WORD: &str = "table";
 /// The word a figure caption opens with (a chart read as a table sits under
 /// it).
 const FIGURE_WORD: &str = "figure";
+/// The word an exhibit caption opens with: a statistical release numbering
+/// its tables as exhibits ("Exhibit 2. U.S. Trade ..."). Its identifier keeps
+/// the word, so "Exhibit 2" never reads as the same table as "Table 2".
+const EXHIBIT_WORD: &str = "exhibit";
 /// Words that may qualify the caption word ("Appendix Table A.").
 const CAPTION_QUALIFIERS: [&str; 4] = ["appendix", "annex", "supplementary", "supplemental"];
 /// Punctuation that may follow the identifier ("Table 3c.", "Table A-4:").
@@ -90,9 +94,22 @@ fn is_continuation_marker(word: &str) -> bool {
     word == BARE_CONTINUED || bracketed.is_some_and(|w| is_cue_word(w.trim_end_matches(ABBREVIATION_POINT)))
 }
 
-/// The last table caption identifier among `lines`.
+/// The last table caption identifier among `lines`, an exhibit caption
+/// included.
 pub(super) fn last_caption(lines: &[String]) -> Option<String> {
-    lines.iter().rev().find_map(|l| caption_id(l))
+    lines.iter().rev().find_map(|l| table_caption_id(l))
+}
+
+/// Identifier named by `line` when it is a table caption or an exhibit
+/// caption (see [`exhibit_id`]).
+pub(crate) fn table_caption_id(line: &str) -> Option<String> {
+    caption_id(line).or_else(|| exhibit_id(line))
+}
+
+/// Exhibit identifier named by `line` when it is an exhibit caption, read
+/// like a table caption's and prefixed with [`EXHIBIT_WORD`].
+fn exhibit_id(line: &str) -> Option<String> {
+    word_caption_id(line, EXHIBIT_WORD).map(|id| format!("{EXHIBIT_WORD} {id}"))
 }
 
 /// The last figure caption identifier among `lines`.

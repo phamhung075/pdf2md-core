@@ -24,7 +24,7 @@ mod title_block;
 
 use caption::{captions_differ, captions_same, last_caption, last_figure};
 use heading_code::last_heading_code;
-pub(crate) use caption::caption_id;
+pub(crate) use caption::{caption_id, table_caption_id};
 use title_block::{parallel_title, title_block};
 
 /// One GFM table inside a page chunk.
@@ -318,3 +318,6 @@ mod title_block_tests;
 
 #[cfg(test)]
 mod heading_code_tests;
+
+#[cfg(test)]
+mod exhibit_caption_tests;

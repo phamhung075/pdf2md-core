@@ -32,6 +32,8 @@ mod levels;
 
 #[path = "header_band_flanks.rs"]
 mod flanks;
+#[path = "header_band_stack.rs"]
+mod stack;
 
 /// A table needs at least this many columns.
 const MIN_COLS: usize = 3;
@@ -57,6 +59,9 @@ const SAME_RULE_Y_PT: f64 = 0.75;
 /// Collinear rule pieces at most this far apart are one rule (a rule drawn as
 /// the bottom edges of the row's cells).
 const JOIN_GAP_PT: f64 = 1.0;
+/// A framing rule may also break where it crosses a double column rule (the
+/// producer's join squares there are too small to be kept as pieces).
+const FRAME_JOIN_GAP_PT: f64 = 2.5;
 /// A joined rule narrower than this is an underline or a group rule.
 const MIN_RULE_WIDTH_PT: f64 = 120.0;
 /// Words further apart than this many em belong to different cells (an
@@ -96,13 +101,13 @@ type Cell = (f64, f64, String);
 /// Horizontal rules with collinear touching pieces joined, as `(y, x0, x1)`,
 /// at least [`MIN_RULE_WIDTH_PT`] wide.
 fn joined_rules(segs: &[(f64, f64, f64)]) -> Vec<Rule> {
-    let mut out = joined_pieces(segs);
+    let mut out = joined_pieces(segs, FRAME_JOIN_GAP_PT);
     out.retain(|r| r.2 - r.1 >= MIN_RULE_WIDTH_PT);
     out
 }
 
-/// Horizontal rules with collinear touching pieces joined, any width.
-fn joined_pieces(segs: &[(f64, f64, f64)]) -> Vec<Rule> {
+/// Horizontal rules with collinear pieces at most `gap` apart joined, any width.
+fn joined_pieces(segs: &[(f64, f64, f64)], gap: f64) -> Vec<Rule> {
     let mut pieces = segs.to_vec();
     pieces.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1)));
     let mut rows: Vec<Vec<Rule>> = Vec::new();
@@ -117,7 +122,7 @@ fn joined_pieces(segs: &[(f64, f64, f64)]) -> Vec<Rule> {
         row.sort_by(|a, b| a.1.total_cmp(&b.1));
         let mut cur = row[0];
         for p in row.into_iter().skip(1) {
-            if p.1 <= cur.2 + JOIN_GAP_PT {
+            if p.1 <= cur.2 + gap {
                 cur.2 = cur.2.max(p.2);
             } else {
                 out.push(cur);
@@ -374,7 +379,7 @@ fn with_band(lines: &[Vec<Span>], hits: &[TableHit], k: usize, rules: &[Rule], p
     let max_gap = MAX_BAND_GAP_EM * size_of(&lines[first]);
     let close = |i: usize| i + 1 >= body_start || matches!((y(i), y(i + 1)), (Some(a), Some(b)) if a - b <= max_gap);
     let band_start = (0..body_start).rev().take_while(|&i| in_band(i) && close(i)).last()?;
-    if band_start > hit.start || body_start - band_start > MAX_BAND_LINES {
+    if band_start > hit.start || body_start - band_start > MAX_BAND_LINES || stack::is_panel_title(hits, k, top, max_gap, body_start - band_start) {
         return None;
     }
     let inside = |i: usize| lines[i].iter().all(|s| s.x >= bottom.1 - FRAME_SLACK_PT && s.x + s.advance <= bottom.2 + FRAME_SLACK_PT);
@@ -404,7 +409,7 @@ fn with_band(lines: &[Vec<Span>], hits: &[TableHit], k: usize, rules: &[Rule], p
     // line is a header row. A label set inside its group rule gets that rule.
     let pieces = flanks::with_flanking_rules(&lines[band_start..body_start], &cols, pieces);
     let group_rules = levels::group_rules(&pieces, bottom, top, &cols);
-    let leveled = (!group_rules.is_empty()).then(|| levels::leveled_rows(&lines[band_start..body_start], &cols, &group_rules, math)).flatten();
+    let leveled = (!group_rules.is_empty()).then(|| levels::leveled_rows(&lines[band_start..body_start], &lines[body_start..=hit.end], &cols, &group_rules, math)).flatten();
     // A band the table already holds whole, or merged into fewer rows, is
     // rebuilt only for the levels its group rules state: the scan read it.
     let merged = hit.start < body_start && hit.rows.len() != hit.end - hit.start + 1;
@@ -452,7 +457,7 @@ pub fn attach_rule_framed_header_bands(lines: &[Vec<Span>], hits: Vec<TableHit>,
 /// [`attach_rule_framed_header_bands`], a raised mark in a leveled band
 /// rendered as inline math (`label$^{+}$`) when `math` is on.
 pub fn attach_rule_framed_header_bands_with_math(lines: &[Vec<Span>], mut hits: Vec<TableHit>, segs: &[(f64, f64, f64)], math: bool) -> Vec<TableHit> {
-    let pieces = joined_pieces(segs);
+    let pieces = joined_pieces(segs, JOIN_GAP_PT);
     let rules = joined_rules(segs);
     if rules.len() < 2 {
         return hits;

@@ -353,3 +353,81 @@ fn spanner_over_a_column_of_short_values_keeps_its_group() {
     let out = attach_rule_framed_header_bands_with_math(&lines, vec![hit(6)], &rules, true);
     assert_eq!(out[0].rows[0], ["", "", "Alpha$^{+}$", "", "Beta", "", "Change (Beta – Alpha$^{+}$)", ""]);
 }
+
+/// The band's bottom drawn as a double rule (the Tankan summary, its upper
+/// line 1.5 pt over the lower) under a stub without a label: the labels over
+/// the upper line, the stub included, keep each its own column; none moves
+/// into the stub it is not over.
+#[test]
+fn no_label_is_tiled_into_a_stub_it_is_not_over() {
+    let mut band = spanner_band();
+    band[3].retain(|s| s.text != "Item");
+    let mut rules = frame_rules();
+    rules.extend([GROUP_RULE, (BOTTOM_RULE + 1.5, FRAME.0, FRAME.1)]);
+    let out = attach_rule_framed_header_bands_with_math(&page(band), vec![hit(6)], &rules, true);
+    assert_eq!(out[0].rows[0], ["", "", "Alpha$^{+}$", "", "Beta", "", "Change (Beta – Alpha$^{+}$)", ""], "spanner row");
+    assert_eq!(
+        out[0].rows[1],
+        ["", "Total", "Number", "Margin of error (±)", "Number", "Margin of error (±)", "Number", "Percent"],
+        "leaf row"
+    );
+}
+
+/// FT-900 p37: a revision mark "(R)" set against some values of one column
+/// widens that column's text a few points into the next column's head, which
+/// starts left of its values (a long head centred on short values). The head
+/// still labels its own column only: a leaf, not a spanner over the two.
+#[test]
+fn a_head_reaching_into_a_marked_column_stays_a_leaf() {
+    let mut band = spanner_band();
+    for line in &mut band[3..5] {
+        line.retain(|s| s.x != 190.0);
+    }
+    for s in band[5].iter_mut().filter(|s| s.x == 190.0) {
+        *s = span("September", 176.0, s.y);
+    }
+    let mut lines = band;
+    let mut rows = body();
+    for row in &mut rows[..2] {
+        let y = row[0].y;
+        row.insert(3, span("(R)", 169.0, y));
+    }
+    lines.extend(rows);
+    let mut rules = frame_rules();
+    rules.push(GROUP_RULE);
+    let out = attach_rule_framed_header_bands_with_math(&lines, vec![hit(6)], &rules, true);
+    assert_eq!(out[0].rows[0], ["", "", "Alpha$^{+}$", "", "Beta", "", "Change (Beta – Alpha$^{+}$)", ""], "spanner row");
+    assert_eq!(out[0].rows[1], ["Item", "Total", "Number", "September", "Number", "Margin of error (±)", "Number", "Percent"], "leaf row");
+}
+
+/// FT-900 p37: the band closed by a double rule whose upper stroke, drawn
+/// in one piece per column group, runs under the leaf heads (each on two
+/// lines, `Oct` / `2026`), so they tile the stroke's slots. A revision mark
+/// "(R)" set after some values of the first column widens its text under the
+/// next head, which starts left of its own values: the slots end where the
+/// columns' values end, so that head still gets its own column.
+#[test]
+fn a_revision_mark_does_not_push_the_next_head_out_of_its_slot() {
+    let heads = ["Oct", "September", "Year", "Oct", "Sep", "Year", "Total"];
+    let x = |k: usize| if k == 1 { 137.0 } else { VALUE_X[k] };
+    let band = vec![
+        vec![span("Alpha", 150.0, 690.0), span("Beta", 270.0, 690.0)],
+        vec![span("Item", 52.0, 676.0)],
+        heads.iter().enumerate().map(|(k, h)| span(h, x(k), 678.0)).collect(),
+        VALUE_X.iter().map(|&x| span("2026", x, 672.0)).collect(),
+    ];
+    let mut lines = band;
+    let mut rows = body();
+    for row in &mut rows[..2] {
+        let y = row[0].y;
+        row.insert(2, span("(R)", 129.0, y));
+    }
+    lines.extend(rows);
+    let mut rules = frame_rules();
+    let stroke = BOTTOM_RULE + 1.0;
+    rules.extend([(684.0, 105.0, 210.0), (684.0, 225.0, 330.0), (stroke, FRAME.0, 210.0), (stroke, 211.5, FRAME.1)]);
+    let out = attach_rule_framed_header_bands_with_math(&lines, vec![hit(4)], &rules, true);
+    assert_eq!(out[0].rows[0], ["", "Alpha", "", "", "Beta", "", "", ""], "spanner row");
+    let leaves: Vec<String> = std::iter::once("Item".to_string()).chain(heads.iter().map(|h| format!("{h} 2026"))).collect();
+    assert_eq!(out[0].rows[1], leaves, "leaf row");
+}

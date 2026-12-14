@@ -237,7 +237,7 @@ pub(super) fn collapse_repeated_furniture_blocks(page_md: &mut [(u32, String)]) 
             return Some((BLOCK_BAND, n - BLOCK_BAND, true));
         }
         let first_large = blocks.iter().position(|b| b.lines().count() > BLOCK_MAX_LINES || b.len() > BLOCK_MAX_CHARS)?;
-        let first_caption = blocks.iter().position(|b| b.lines().any(|l| crate::xpage::caption_id(l).is_some())).unwrap_or(n);
+        let first_caption = blocks.iter().position(|b| b.lines().any(|l| crate::xpage::table_caption_id(l).is_some())).unwrap_or(n);
         Some((first_large.min(first_caption).min(BLOCK_BAND), n, false))
     };
 
@@ -308,9 +308,10 @@ pub(super) fn collapse_repeated_furniture_blocks(page_md: &mut [(u32, String)]) 
                         && next.chars().any(|c| c.is_alphabetic())
                         && !(is_candidate(next) && repeated.contains(&key_of(next)))
                 });
-            // A table's caption, repeated on its continuation pages, names
-            // the table under it: content, as on a page without a body.
-            let caption = b.lines().any(|l| crate::xpage::caption_id(l).is_some());
+            // A table's caption (an exhibit's included), repeated on its
+            // continuation pages, names the table under it: content, as on a
+            // page without a body.
+            let caption = b.lines().any(|l| crate::xpage::table_caption_id(l).is_some());
             let drop = in_band && !introduces_content && !caption && is_candidate(b) && {
                 let key = key_of(b);
                 repeated.contains(&key)
