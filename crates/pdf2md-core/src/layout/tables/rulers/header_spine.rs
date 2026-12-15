@@ -164,16 +164,10 @@ pub(super) fn header_spine_refine(
     if reads_as_ledger(info, band, orig_win_lo) {
         return None;
     }
-    let generic_first_cells = generic_window_header_cells(
-        info,
-        lines,
-        band,
-        orig_win_lo,
-        orig_hi,
-        generic_rulers,
-        tol,
-        min_gutter,
-    );
+    // Building the caller's grid is far dearer than the checks before its only
+    // use (a short window under a label row), so it is built on demand.
+    let generic_first_cells =
+        || generic_window_header_cells(info, lines, band, orig_win_lo, orig_hi, generic_rulers, tol, min_gutter);
     // Only a window that opened on a wrapped header's *second* line needs the
     // group above it; a seed that opened on a data row is left to the generic
     // and ledger passes exactly as before.
@@ -197,7 +191,7 @@ pub(super) fn header_spine_refine(
                 hi,
                 tol,
                 min_gutter,
-                generic_first_cells,
+                &generic_first_cells,
                 true,
             ) {
                 return Some(rulers);
@@ -215,7 +209,7 @@ pub(super) fn header_spine_refine(
         hi,
         tol,
         min_gutter,
-        generic_first_cells,
+        &generic_first_cells,
         false,
     )
 }

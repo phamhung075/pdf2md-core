@@ -89,13 +89,16 @@ fn corridor_at(row: &[Span], gx: f64) -> Option<(f64, f64)> {
 /// corridor was proved ink-free, so every non-space span falls wholly on one
 /// side; whitespace follows its centre.
 pub(super) fn partition_at(row: &[Span], gx: f64) -> (Vec<Span>, Vec<Span>) {
-    row.iter().cloned().partition(|s| {
-        if s.text.chars().all(|c| c == ' ') {
-            s.x + 0.5 * s.advance < gx
-        } else {
-            s.x + s.advance <= gx
-        }
-    })
+    row.iter().cloned().partition(|s| is_left_of(s, gx))
+}
+
+/// The side of `gx` [`partition_at`] puts a span on.
+pub(super) fn is_left_of(s: &Span, gx: f64) -> bool {
+    if s.text.chars().all(|c| c == ' ') {
+        s.x + 0.5 * s.advance < gx
+    } else {
+        s.x + s.advance <= gx
+    }
 }
 
 /// Fraction of `rows`'s whitespace-separated tokens that are numeric (carry a
@@ -141,21 +144,26 @@ fn zones_from_run(
     if end - start + 1 < ZONE_MIN_ROWS {
         return None;
     }
+    let run = &rows[start..=end];
+    let (on_left, on_right) = (|s: &Span| is_left_of(s, gx), |s: &Span| !is_left_of(s, gx));
+    // Geometry: a real zone pair keeps both facing edges put across the run.
+    let ragged = |spread: f64| spread > ZONE_MAX_EDGE_SPREAD_EM * body;
+    if ragged(side_start_spread(run, on_left)) || ragged(side_start_spread(run, on_right)) {
+        return None;
+    }
+    // The first of the cell guards below, before the sides are copied out.
+    if !sides_are_clean(run, on_left) || !sides_are_clean(run, on_right) {
+        return None;
+    }
     let mut left: Vec<Vec<Span>> = Vec::new();
     let mut right: Vec<Vec<Span>> = Vec::new();
-    for row in &rows[start..=end] {
+    for row in run {
         let (l, r) = partition_at(row, gx);
         if l.is_empty() || r.is_empty() {
             return None;
         }
         left.push(l);
         right.push(r);
-    }
-    // Geometry: a real zone pair keeps both facing edges put across the run.
-    if column_start_spread(&left) > ZONE_MAX_EDGE_SPREAD_EM * body
-        || column_start_spread(&right) > ZONE_MAX_EDGE_SPREAD_EM * body
-    {
-        return None;
     }
     // Cell guards: either side being a grid or a numeric column is a table row.
     if side_looks_like_cells(&left) || side_looks_like_cells(&right) {

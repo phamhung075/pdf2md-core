@@ -6,7 +6,7 @@
 //! two independent, unwrapped blocks whose columns do not share every baseline.
 
 use super::zones::{
-    partition_at, side_looks_like_cells, ZONE_GUTTER_DEDUP_EM, ZONE_MAX_EDGE_SPREAD_EM,
+    is_left_of, partition_at, side_looks_like_cells, ZONE_GUTTER_DEDUP_EM, ZONE_MAX_EDGE_SPREAD_EM,
     ZONE_MAX_ROW_GAP_EM, ZONE_MIN_CORRIDOR_EM, ZONE_MIN_ROWS, ZONE_MIN_WORDS_PER_ROW,
 };
 use super::*;
@@ -28,9 +28,12 @@ const ZONE_MIN_BOTH_ROWS: usize = 2;
 /// reads correctly; only a strongly staggered pair is re-banded.
 const ZONE_MAX_UNWRAPPED_BOTH_ROWS: usize = 2;
 
-/// Whether a row carries any visible (non-whitespace) text.
-fn has_visible(row: &[Span]) -> bool {
-    row.iter().any(|s| !s.text.trim().is_empty())
+/// Whether a row carries visible (non-whitespace) text left and right of `gx`.
+fn visible_sides(row: &[Span], gx: f64) -> (bool, bool) {
+    let mut visible = row.iter().filter(|s| !s.text.trim().is_empty()).map(|s| is_left_of(s, gx));
+    let Some(first) = visible.next() else { return (false, false) };
+    let both = visible.any(|left| left != first);
+    (first || both, !first || both)
 }
 
 /// The `(left_end, right_start)` bounds a row leaves at `gx`, where a bound is
@@ -162,47 +165,53 @@ fn extended_zones_from_run(
     if end < start {
         return None;
     }
-    let mut left: Vec<Vec<Span>> = Vec::new();
-    let mut right: Vec<Vec<Span>> = Vec::new();
+    let run = &rows[start..=end];
     let mut left_end_max = f64::NEG_INFINITY;
     let mut right_start_min = f64::INFINITY;
-    let mut both_rows = 0usize;
-    let mut one_sided = false;
-    for row in &rows[start..=end] {
+    // Rows with visible text left, right and on both sides of `gx`.
+    let (mut left_rows, mut right_rows, mut both_rows) = (0usize, 0usize, 0usize);
+    for row in run {
         let (le, rs) = corridor_bounds(row, gx)?;
-        let (l, r) = partition_at(row, gx);
-        let (lv, rv) = (has_visible(&l), has_visible(&r));
-        if !lv && !rv {
-            continue;
-        }
-        if lv != rv {
-            one_sided = true;
-        }
+        let (lv, rv) = visible_sides(row, gx);
         if lv {
             left_end_max = left_end_max.max(le);
-            left.push(l);
+            left_rows += 1;
         }
         if rv {
             right_start_min = right_start_min.min(rs);
-            right.push(r);
+            right_rows += 1;
         }
         if lv && rv {
             both_rows += 1;
-            if rs - le < min_corridor {
+            // Past this count the run is no staggered pair, whatever follows.
+            if both_rows > ZONE_MAX_UNWRAPPED_BOTH_ROWS || rs - le < min_corridor {
                 return None;
             }
         }
     }
-    if left.len() < ZONE_MIN_ROWS || right.len() < ZONE_MIN_ROWS {
-        return None;
-    }
     // This fallback exists for the staggered case only; a run the strict pass
-    // could see is its business.
-    if !one_sided || both_rows < ZONE_MIN_BOTH_ROWS || both_rows > ZONE_MAX_UNWRAPPED_BOTH_ROWS {
+    // could see (no one-sided row) is its business. Nor is a label/value pair
+    // (equal line counts) or a side too short or too long the staggered
+    // address pair it targets.
+    let lines_fit = |n: usize| (ZONE_MIN_UNWRAPPED_LINES..=ZONE_MAX_UNWRAPPED_LINES).contains(&n);
+    let one_sided = left_rows + right_rows > 2 * both_rows;
+    if !one_sided || both_rows < ZONE_MIN_BOTH_ROWS || left_rows == right_rows || !lines_fit(left_rows) || !lines_fit(right_rows) {
         return None;
     }
     if right_start_min - left_end_max < min_corridor {
         return None;
+    }
+    let mut left: Vec<Vec<Span>> = Vec::new();
+    let mut right: Vec<Vec<Span>> = Vec::new();
+    for row in run {
+        let (lv, rv) = visible_sides(row, gx);
+        let (l, r) = partition_at(row, gx);
+        if lv {
+            left.push(l);
+        }
+        if rv {
+            right.push(r);
+        }
     }
     if column_start_spread(&left) > ZONE_MAX_EDGE_SPREAD_EM * body
         || column_start_spread(&right) > ZONE_MAX_EDGE_SPREAD_EM * body
@@ -212,18 +221,9 @@ fn extended_zones_from_run(
     if side_looks_like_cells(&left) || side_looks_like_cells(&right) {
         return None;
     }
-    // Only unwrapped, unequal, short, sentence-initial blocks: a wrapping side,
-    // a label/value pair (equal line counts) or a mid-sentence fragment is not
-    // the staggered address pair this fallback targets.
+    // Only unwrapped, sentence-initial blocks: a wrapping side or a
+    // mid-sentence fragment is not the pair this fallback targets.
     if wrapped_prose(&left) || wrapped_prose(&right) {
-        return None;
-    }
-    if left.len() == right.len()
-        || left.len() < ZONE_MIN_UNWRAPPED_LINES
-        || right.len() < ZONE_MIN_UNWRAPPED_LINES
-        || left.len() > ZONE_MAX_UNWRAPPED_LINES
-        || right.len() > ZONE_MAX_UNWRAPPED_LINES
-    {
         return None;
     }
     let first_left_starts_lower = left

@@ -8,6 +8,16 @@ mod tokens;
 pub use tokens::*;
 mod rulers;
 pub use rulers::*;
+mod row_facts;
+use row_facts::*;
+mod edge_reader;
+use edge_reader::*;
+mod spot_memo;
+use spot_memo::*;
+mod ruler_window;
+use ruler_window::*;
+mod window_growth;
+use window_growth::*;
 mod cells;
 use cells::*;
 mod banded;
@@ -27,7 +37,7 @@ pub use scan::*;
 
 use crate::layout::glyph_stream::Span;
 use crate::layout::reading_order::{detect_column_bands_for_tables, ColumnBand};
-use crate::layout::tables::consolidation::{bucket, bucket_rows_content_aware, bucket_words, consolidate_table_rows, merge_complementary_columns};
+use crate::layout::tables::consolidation::{bucket, bucket_rows_content_aware, bucket_words, consolidate_table_rows, merge_complementary_columns, ColumnBounds};
 use crate::layout::tables::validation::{has_data_tokens, is_tabular_rows};
 use crate::models::BoundingBox;
 
@@ -55,6 +65,16 @@ pub(super) fn min_gutter_for(size: f64) -> f64 {
 mod tests;
 #[cfg(test)]
 mod tests_common;
+#[cfg(test)]
+mod dense_page_tests;
+#[cfg(test)]
+mod window_rules_tests;
+#[cfg(test)]
+mod reference;
+#[cfg(test)]
+mod reference_tests;
+#[cfg(test)]
+mod long_window_tests;
 #[cfg(test)]
 mod tests_part2;
 #[cfg(test)]

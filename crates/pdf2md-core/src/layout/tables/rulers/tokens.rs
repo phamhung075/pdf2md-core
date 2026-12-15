@@ -232,40 +232,54 @@ pub(super) fn merge_value_symbol_tokens(words: Vec<WordTok>) -> Vec<WordTok> {
     out
 }
 
-/// Sequentially clusters sorted `(x, row)` pairs within `tol` of the running
-/// cluster mean, keeping only clusters that span at least 2 distinct rows.
-/// Shared by `table_rulers`'s two clustering passes (word starts, word ends)
-/// so both use exactly the same tolerance/majority logic.
-pub(super) fn cluster_positions(mut points: Vec<(f64, usize)>, tol: f64) -> Vec<f64> {
+/// The clusters of `points`, `(x, row)` pairs in ascending order: a point
+/// joins the open cluster while it lies within `tol` of its running mean.
+/// Nothing is read past the first point of the next cluster.
+pub(super) struct Clusters<I: Iterator<Item = (f64, usize)>> {
+    points: std::iter::Peekable<I>,
+    tol: f64,
+}
+
+/// One cluster: its mean, its number of points and whether at least two rows
+/// put a point in it.
+pub(super) struct Cluster {
+    pub mean: f64,
+    pub len: usize,
+    pub shared: bool,
+}
+
+pub(super) fn clusters<I: Iterator<Item = (f64, usize)>>(points: I, tol: f64) -> Clusters<I> {
+    Clusters { points: points.peekable(), tol }
+}
+
+impl<I: Iterator<Item = (f64, usize)>> Iterator for Clusters<I> {
+    type Item = Cluster;
+
+    fn next(&mut self) -> Option<Cluster> {
+        let (mut sum, first_row) = self.points.next()?;
+        let mut cluster = Cluster { mean: sum, len: 1, shared: false };
+        work::step();
+        while let Some((x, row)) = self.points.next_if(|&(x, _)| (x - cluster.mean).abs() <= self.tol) {
+            work::step();
+            sum += x;
+            cluster.len += 1;
+            cluster.mean = sum / cluster.len as f64;
+            cluster.shared |= row != first_row;
+        }
+        Some(cluster)
+    }
+}
+
+/// Order `(x, row)` points by position; points on one `x` keep their order.
+pub(super) fn sort_points(points: &mut [(f64, usize)]) {
     points.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+}
 
-    struct Clust {
-        sum_x: f64,
-        count: usize,
-        rows: std::collections::HashSet<usize>,
-    }
-    let mut clusters: Vec<Clust> = Vec::new();
-    for (x, ri) in points {
-        let mut matched = false;
-        if let Some(last) = clusters.last_mut() {
-            let mean = last.sum_x / last.count as f64;
-            if (x - mean).abs() <= tol {
-                last.sum_x += x;
-                last.count += 1;
-                last.rows.insert(ri);
-                matched = true;
-            }
-        }
-        if !matched {
-            let mut rows = std::collections::HashSet::new();
-            rows.insert(ri);
-            clusters.push(Clust { sum_x: x, count: 1, rows });
-        }
-    }
-
-    clusters
-        .into_iter()
-        .filter(|c| c.rows.len() >= 2)
-        .map(|c| c.sum_x / c.count as f64)
-        .collect()
+/// Sequentially clusters `(x, row)` pairs within `tol` of the running
+/// cluster mean, keeping only clusters that span at least 2 distinct rows.
+/// Shared by the clustering passes (word starts, word ends)
+/// so all use exactly the same tolerance/majority logic.
+pub(super) fn cluster_positions(mut points: Vec<(f64, usize)>, tol: f64) -> Vec<f64> {
+    sort_points(&mut points);
+    clusters(points.into_iter(), tol).filter(|c| c.shared).map(|c| c.mean).collect()
 }

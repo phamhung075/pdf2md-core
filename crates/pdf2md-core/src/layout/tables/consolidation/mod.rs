@@ -9,7 +9,9 @@ use crate::layout::tables::rulers::{RowInfo, WordTok};
 use crate::models::CELL_LINE_BREAK_PENDING;
 
 mod rows;
+mod columns;
 mod value_bounds;
+pub(crate) use columns::ColumnBounds;
 use value_bounds::{is_lone_mark, window_bounds};
 pub use rows::consolidate_table_rows;
 
@@ -56,7 +58,7 @@ fn join_cell_words(words: &[&WordTok], min_gutter: f64) -> String {
 /// v1.2", the benchmark annotation "6.84 ± 0.07", the header "MT-Bench" —
 /// and the pure per-word midpoint test then cuts that cell across two
 /// columns. A genuine column boundary is always at least a column gutter
-/// wide (`table_rulers_opts`'s `min_gutter`, ~1.1em), far wider than the
+/// wide (`RulerWindow`'s `min_gutter`, ~1.1em), far wider than the
 /// `0.65em` word space tested here, so an intra-cell word space can only
 /// ever join two words of the same cell; it can never fuse two real columns.
 ///
@@ -66,18 +68,16 @@ fn join_cell_words(words: &[&WordTok], min_gutter: f64) -> String {
 /// collapsing a dense grid's tight columns there would disarm the `flowing`
 /// prose veto and annex whole pages of prose into a spurious table.
 pub(crate) fn assign_columns(info: &[RowInfo], ri: usize, rulers: &[f64]) -> Vec<usize> {
-    let bounds: Vec<f64> = rulers.windows(2).map(|p| (p[0] + p[1]) / 2.0).collect();
-    assign_columns_within(info, ri, &bounds)
+    assign_columns_within(info, ri, &ColumnBounds::between(rulers))
 }
 
-/// [`assign_columns`] with the column `bounds` given (one fewer than columns).
-fn assign_columns_within(info: &[RowInfo], ri: usize, bounds: &[f64]) -> Vec<usize> {
-    let ncol = bounds.len() + 1;
+/// [`assign_columns`] with the `columns` given.
+fn assign_columns_within(info: &[RowInfo], ri: usize, columns: &ColumnBounds) -> Vec<usize> {
     let words = &info[ri].words;
     let size = info[ri].size.max(0.1);
     let mut out = Vec::with_capacity(words.len());
     for (wi, w) in words.iter().enumerate() {
-        let mut col = bounds.iter().position(|&b| w.x0 < b).unwrap_or(ncol - 1);
+        let mut col = columns.of(w.x0);
         if wi > 0 && w.x0 - words[wi - 1].x1 < 0.65 * size {
             col = out[wi - 1];
         }
@@ -89,11 +89,10 @@ fn assign_columns_within(info: &[RowInfo], ri: usize, bounds: &[f64]) -> Vec<usi
 /// Bucket words of row `ri` into columns separated by the ruler midpoints (as WordTok references).
 pub fn bucket_words<'a>(info: &'a [RowInfo], ri: usize, rulers: &[f64]) -> Vec<Vec<&'a WordTok>> {
     let ncol = rulers.len();
-    let bounds: Vec<f64> = rulers.windows(2).map(|p| (p[0] + p[1]) / 2.0).collect();
+    let columns = ColumnBounds::between(rulers);
     let mut cells: Vec<Vec<&'a WordTok>> = vec![Vec::new(); ncol];
     for w in &info[ri].words {
-        let col = bounds.iter().position(|&b| w.x0 < b).unwrap_or(ncol - 1);
-        cells[col].push(w);
+        cells[columns.of(w.x0)].push(w);
     }
     cells
 }
@@ -101,11 +100,10 @@ pub fn bucket_words<'a>(info: &'a [RowInfo], ri: usize, rulers: &[f64]) -> Vec<V
 /// Bucket words of row `ri` into columns separated by the ruler midpoints.
 pub fn bucket(info: &[RowInfo], ri: usize, rulers: &[f64]) -> Vec<String> {
     let ncol = rulers.len();
-    let bounds: Vec<f64> = rulers.windows(2).map(|p| (p[0] + p[1]) / 2.0).collect();
+    let columns = ColumnBounds::between(rulers);
     let mut cells: Vec<Vec<String>> = vec![Vec::new(); ncol];
     for w in &info[ri].words {
-        let col = bounds.iter().position(|&b| w.x0 < b).unwrap_or(ncol - 1);
-        cells[col].push(w.text.clone());
+        cells[columns.of(w.x0)].push(w.text.clone());
     }
     cells.into_iter().map(|c| c.join(" ")).collect()
 }
@@ -149,8 +147,7 @@ pub fn bucket_rows_content_aware(
     min_gutter: f64,
 ) -> Vec<Vec<String>> {
     let ncol = rulers.len();
-    let bounds = window_bounds(info, win_rows, rulers, tol);
-    let assign = |w: &WordTok| bounds.iter().position(|&b| w.x0 < b).unwrap_or(ncol - 1);
+    let columns = ColumnBounds::new(window_bounds(info, win_rows, rulers, tol));
     let has_digit = |t: &str| t.chars().any(|c| c.is_ascii_digit());
 
     // Pass 1: the right edge of the content each column actually holds, using
@@ -160,7 +157,7 @@ pub fn bucket_rows_content_aware(
     let mut extents = vec![f64::NEG_INFINITY; ncol];
     for &ri in win_rows {
         for w in &info[ri].words {
-            let col = assign(w);
+            let col = columns.of(w.x0);
             extents[col] = extents[col].max(w.x1);
         }
     }
@@ -171,7 +168,7 @@ pub fn bucket_rows_content_aware(
             let words = &info[ri].words;
             // Same word-space-aware assignment `bucket`/`bucket_words` use, so
             // the emitted cells agree with the cells the validation passes saw.
-            let assigned: Vec<usize> = assign_columns_within(info, ri, &bounds);
+            let assigned: Vec<usize> = assign_columns_within(info, ri, &columns);
             let is_leading_unit = |wi: usize| {
                 let col = assigned[wi];
                 if has_digit(&words[wi].text) || assigned[..wi].contains(&col) {
@@ -221,6 +218,13 @@ pub fn bucket_rows_content_aware(
         .collect()
 }
 
+/// The x range `[from, to)` in which words of column `c` start: from the
+/// furthest midpoint between the rulers up to `c`, to the midpoint right of it.
+fn columns_span(rulers: &[f64], c: usize) -> (f64, f64) {
+    let mid = |i: usize| (rulers[i] + rulers[i + 1]) / 2.0;
+    ((0..c).map(mid).fold(f64::NEG_INFINITY, f64::max), mid(c))
+}
+
 /// Merges complementary adjacent columns (e.g. where an indented cell value never co-occurs with the column header,
 /// the content falls geometrically inside the text span of column c and they never co-occur on the same line).
 pub fn merge_complementary_columns(
@@ -238,19 +242,6 @@ pub fn merge_complementary_columns(
     while c + 1 < current_rulers.len() {
         let r0 = current_rulers[c];
         let r1 = current_rulers[c + 1];
-
-        // Find the maximum right edge (x1) of words assigned to column c
-        let bounds: Vec<f64> = current_rulers.windows(2).map(|p| (p[0] + p[1]) / 2.0).collect();
-        let ncol = current_rulers.len();
-        let mut max_x1_c = r0;
-        for &ri in win_rows {
-            for w in &info[ri].words {
-                let col = bounds.iter().position(|&b| w.x0 < b).unwrap_or(ncol - 1);
-                if col == c {
-                    max_x1_c = max_x1_c.max(w.x1);
-                }
-            }
-        }
 
         // Two adjacent columns are complementary if they never co-occur on the
         // same visual line AND one of:
@@ -273,6 +264,17 @@ pub fn merge_complementary_columns(
         let never_cooccur = table_rows
             .iter()
             .all(|r| r[c].trim().is_empty() || r[c + 1].trim().is_empty());
+        if !never_cooccur {
+            c += 1;
+            continue;
+        }
+        // The maximum right edge (x1) of words assigned to column c.
+        let (from, to) = columns_span(&current_rulers, c);
+        let max_x1_c = win_rows
+            .iter()
+            .flat_map(|&ri| &info[ri].words)
+            .filter(|w| !(w.x0 < from) && w.x0 < to)
+            .fold(r0, |max, w| max.max(w.x1));
         // A footnote letter left on its own (a wrapped label's first line
         // whose value sits on the next) marks a value: it starts no column.
         let r1_is_start = win_rows.iter().any(|&ri| {
@@ -294,9 +296,7 @@ pub fn merge_complementary_columns(
         let r_gap = r1 - r0;
         let is_tight_pair = r_gap < next_ruler_gap * 0.75;
 
-        let should_merge = never_cooccur && (extends_into || is_tight_pair);
-
-        if should_merge {
+        if extends_into || is_tight_pair {
             for r in table_rows.iter_mut() {
                 if r[c].trim().is_empty() {
                     r[c] = std::mem::take(&mut r[c + 1]);

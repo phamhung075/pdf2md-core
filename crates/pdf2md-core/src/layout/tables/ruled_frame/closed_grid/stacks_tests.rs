@@ -190,3 +190,14 @@ fn a_block_is_a_headed_text_or_a_paragraph() {
     assert!(!grid(&|r, _| short(r == 0)) && !grid(&|_, c| short(c == 0)));
     assert!(!grid(&|_, _| Vec::new()));
 }
+
+/// Half of a row's cells are not most of them.
+#[test]
+fn a_row_half_of_blocks_is_no_row_of_blocks() {
+    let cell = |row: usize, col: usize, lines: usize| (0..lines).map(move |k| Piece { row, col, ..piece(0, -12.0 * k as f64, "the pad was set") });
+    let grid = |top_left: usize| -> Vec<Piece> {
+        (0..3).flat_map(|r| (0..2).flat_map(move |c| cell(r, c, if (r, c) == (0, 0) { top_left } else { 3 }))).collect()
+    };
+    assert!(cells_are_blocks(&grid(3)));
+    assert!(!cells_are_blocks(&grid(1)));
+}

@@ -12,11 +12,13 @@ const FLOWING_GAP_RATIO: f64 = 0.65;
 
 /// Rows whose bucket layout holds at least two non-empty cells.
 pub(super) fn count_multi_col_rows(info: &[RowInfo], win_rows: &[usize], rulers: &[f64]) -> usize {
+    let columns = ColumnBounds::between(rulers);
     win_rows
         .iter()
         .filter(|&&i| {
-            let row_cells = bucket(info, i, rulers);
-            row_cells.iter().filter(|c| !c.trim().is_empty()).count() >= 2
+            let filled = info[i].words.iter().filter(|w| !w.text.trim().is_empty());
+            let mut cols = filled.map(|w| columns.of(w.x0));
+            cols.next().is_some_and(|first| cols.any(|col| col != first))
         })
         .count()
 }
@@ -25,22 +27,18 @@ pub(super) fn count_multi_col_rows(info: &[RowInfo], win_rows: &[usize], rulers:
 pub(super) fn count_flowing_rows(info: &[RowInfo], win_rows: &[usize], rulers: &[f64]) -> usize {
     win_rows
         .iter()
-        .filter(|&&ri| {
-            let cells = bucket_words(info, ri, rulers);
-            let size = info[ri].size;
-            for c in 0..cells.len().saturating_sub(1) {
-                if !cells[c].is_empty() && !cells[c + 1].is_empty() {
-                    let last_w = cells[c].last().unwrap();
-                    let first_next_w = cells[c + 1].first().unwrap();
-                    let gap = first_next_w.x0 - last_w.x1;
-                    if gap < FLOWING_GAP_RATIO * size {
-                        return true;
-                    }
-                }
-            }
-            false
-        })
+        .filter(|&&ri| cell_gaps(info, ri, rulers).any(|(_, gap)| gap < FLOWING_GAP_RATIO * info[ri].size))
         .count()
+}
+
+/// The gaps between adjacent columns that both hold text in row `ri`, as
+/// `(left column, gap)`.
+fn cell_gaps(info: &[RowInfo], ri: usize, rulers: &[f64]) -> impl Iterator<Item = (usize, f64)> {
+    let cells: Vec<Option<(f64, f64)>> = bucket_words(info, ri, rulers)
+        .into_iter()
+        .map(|cell| Some((cell.first()?.x0, cell.last()?.x1)))
+        .collect();
+    (1..cells.len()).filter_map(move |c| Some((c - 1, cells[c]?.0 - cells[c - 1]?.1)))
 }
 
 /// True when a majority of measured column boundaries are separated by a wide
@@ -53,28 +51,17 @@ pub(super) fn has_wide_column_majority(
     if rulers.len() < 3 {
         return false;
     }
-    let mut wide_boundaries = 0usize;
-    let mut measured_boundaries = 0usize;
-    for c in 0..rulers.len().saturating_sub(1) {
-        let mut wide = 0usize;
-        let mut total = 0usize;
-        for &ri in win_rows {
-            let cells = bucket_words(info, ri, rulers);
-            if c + 1 < cells.len() && !cells[c].is_empty() && !cells[c + 1].is_empty() {
-                let gap = cells[c + 1].first().unwrap().x0 - cells[c].last().unwrap().x1;
-                total += 1;
-                if gap >= FLOWING_GAP_RATIO * info[ri].size {
-                    wide += 1;
-                }
-            }
-        }
-        if total > 0 {
-            measured_boundaries += 1;
-            if wide * 2 >= total {
-                wide_boundaries += 1;
-            }
+    // Rows that measure each boundary, and those whose gap there is wide.
+    let mut boundaries = vec![(0usize, 0usize); rulers.len() - 1];
+    for &ri in win_rows {
+        for (c, gap) in cell_gaps(info, ri, rulers) {
+            boundaries[c].0 += 1;
+            boundaries[c].1 += usize::from(gap >= FLOWING_GAP_RATIO * info[ri].size);
         }
     }
+    let measured = boundaries.iter().filter(|(total, _)| *total > 0);
+    let wide_boundaries = measured.clone().filter(|(total, wide)| wide * 2 >= *total).count();
+    let measured_boundaries = measured.count();
     measured_boundaries > 0 && wide_boundaries * 2 >= measured_boundaries
 }
 

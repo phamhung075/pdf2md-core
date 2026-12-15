@@ -51,7 +51,7 @@ pub(super) fn legacy_spine_refine(
     hi: &mut usize,
     tol: f64,
     min_gutter: f64,
-    generic_first_cells: Option<usize>,
+    generic_first_cells: &dyn Fn() -> Option<usize>,
     wide_grow: bool,
 ) -> Option<Vec<f64>> {
     if win_lo + 1 > *hi || win_lo >= band.len() || *hi - win_lo >= SPINE_MAX_WINDOW_ROWS {
@@ -78,7 +78,7 @@ pub(super) fn legacy_spine_refine(
         // header the single-line branch un-merges. A header above prose (the
         // generic pass rejected it) or one the generic pass already read in
         // full is left alone.
-        if generic_first_cells.is_none_or(|n| n >= spine.len()) {
+        if generic_first_cells().is_none_or(|n| n >= spine.len()) {
             return None;
         }
         // A column label starts with a letter. A cell that starts with a

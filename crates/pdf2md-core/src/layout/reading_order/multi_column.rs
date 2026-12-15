@@ -118,41 +118,35 @@ pub(super) fn multi_column_projection(lines: &[Vec<Span>], proof: ColumnProof) -
     let min_col_w = MIN_COL_WIDTH_EM * body;
     let mut best: Option<(usize, usize, Vec<usize>)> = None;
     for s in 0..n {
-        let mut all_ok = vec![true; c];
+        // Candidates no row of the window covers, and the rows each has a gap on.
+        let mut open: Vec<usize> = (0..c).collect();
         let mut gaps = vec![0usize; c];
-        let mut e = s;
-        while e < n {
-            for g in 0..c {
-                if all_ok[g] && !compat[g][e] {
-                    all_ok[g] = false;
-                }
-                if has_gap[g][e] {
-                    gaps[g] += 1;
-                }
+        for e in s..n {
+            open.retain(|&g| compat[g][e]);
+            for &g in &open {
+                gaps[g] += usize::from(has_gap[g][e]);
             }
             let len = e - s + 1;
-            let active: Vec<usize> = (0..c)
-                .filter(|&g| all_ok[g] && (gaps[g] as f64) >= 0.6 * len as f64)
-                .collect();
             // The window must actually separate three or more columns: its
             // active gutters, collapsed against the minimum column width, must
-            // leave at least two distinct x positions. A two-column region
+            // leave at least two distinct x positions, so the outermost two
+            // (the candidates ascend) lie that far apart. A two-column region
             // (the territory of `page_two_columns` / `detect_column_bands`)
             // can otherwise contribute two near-coincident candidate x's that
             // collapse to a single physical gutter; counting them as a
             // "multi-column" hit made this pass claim a region it could not
             // split and then bail out, leaving the real 3-column region above
             // it interleaved.
-            let mut distinct: Vec<f64> = active.iter().map(|&g| cands[g]).collect();
-            distinct.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
-            distinct.dedup_by(|a, b| (*a - *b).abs() < min_col_w);
-            if distinct.len() >= 2 && best.as_ref().map_or(true, |b| len > b.1 - b.0 + 1) {
-                best = Some((s, e, active));
+            if best.as_ref().map_or(true, |b| len > b.1 - b.0 + 1) {
+                let active = || open.iter().copied().filter(|&g| (gaps[g] as f64) >= 0.6 * len as f64);
+                let apart = active().next().zip(active().next_back()).is_some_and(|(a, b)| !(cands[b] - cands[a] < min_col_w));
+                if apart {
+                    best = Some((s, e, active().collect()));
+                }
             }
-            if all_ok.iter().filter(|x| **x).count() < 2 {
+            if open.len() < 2 {
                 break;
             }
-            e += 1;
         }
     }
     let (start, end, active) = best?;

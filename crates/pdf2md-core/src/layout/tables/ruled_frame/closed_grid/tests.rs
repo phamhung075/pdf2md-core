@@ -405,3 +405,17 @@ fn labels_in_a_tall_cell_label_their_rows_however_they_start() {
     let hits = apply_closed_grid_model(&lines, Vec::new(), &areas(&lines, &(v, h)));
     assert_eq!((hits[0].rows[1][0].as_str(), hits[0].rows[3][0].as_str(), hits[0].rows.len()), ("boring of hulls", "caulking of hulls", 4));
 }
+
+/// A box inside a larger one is a highlight when it starts with its text,
+/// whether the page holds more text than boxes or more boxes than text.
+#[test]
+fn a_box_hugging_its_text_inside_a_larger_box_is_a_highlight() {
+    let (cell, hugging, padded) = ((0.0, 0.0, 100.0, 20.0), (10.0, 2.0, 40.0, 18.0), (54.0, 2.0, 90.0, 18.0));
+    let alone = (200.0, 0.0, 240.0, 20.0);
+    let boxes = [cell, hugging, padded, alone];
+    let text = vec![sp("awl", 10.0, 7.0, 30.0), sp("saw", 60.0, 7.0, 25.0), sp("oak", 200.0, 7.0, 30.0)];
+    let kept = vec![cell, padded, alone];
+    assert_eq!(without_highlights(std::slice::from_ref(&text), &boxes), kept);
+    let more = vec![sp("elm", 300.0, 7.0, 30.0); 4];
+    assert_eq!(without_highlights(&[text, more], &boxes), kept);
+}

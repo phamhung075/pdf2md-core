@@ -81,10 +81,14 @@ pub(super) fn split_run(rows: &[Vec<Span>], gx: f64) -> Option<(Vec<Vec<Span>>, 
     if rows.iter().any(|l| straddles(l, snap)) {
         return None;
     }
+    let on_left = |s: &Span| s.x + s.advance <= snap + 0.5;
+    if !may_hold_columns(rows, rows, on_left) {
+        return None;
+    }
     let mut left: Vec<Vec<Span>> = Vec::new();
     let mut right: Vec<Vec<Span>> = Vec::new();
     for line in rows {
-        let (l, r): (Vec<Span>, Vec<Span>) = line.iter().cloned().partition(|s| s.x + s.advance <= snap + 0.5);
+        let (l, r): (Vec<Span>, Vec<Span>) = line.iter().cloned().partition(on_left);
         if !l.is_empty() {
             left.push(l);
         }
@@ -93,6 +97,19 @@ pub(super) fn split_run(rows: &[Vec<Span>], gx: f64) -> Option<(Vec<Vec<Span>>, 
         }
     }
     columns_pass(rows, &left, &right, left_end, right_start).then_some((left, right))
+}
+
+/// Whether [`columns_pass`] could take a block cut from `rows` at all, read off
+/// the rows in place: it needs three rows on each side, a side that wraps, and
+/// a side clean in every row (of `core`, the rows the block surely holds). On
+/// a dense grid nearly every cut fails here, before its sides are copied out.
+pub(super) fn may_hold_columns(rows: &[Vec<Span>], core: &[Vec<Span>], on_left: impl Fn(&Span) -> bool) -> bool {
+    let on_right = |s: &Span| !on_left(s);
+    let has_rows = |side: &dyn Fn(&Span) -> bool| rows.iter().filter(|r| r.iter().any(side)).take(3).count() == 3;
+    has_rows(&on_left)
+        && has_rows(&on_right)
+        && (sides_are_clean(core, &on_left) || sides_are_clean(core, on_right))
+        && (side_wraps(rows, &on_left) || side_wraps(rows, on_right))
 }
 
 /// The column gates of a run split into `left` and `right` halves, whose

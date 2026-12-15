@@ -49,48 +49,71 @@ pub(super) fn scan_aligned_grids_banded(
     covered: &[TableHit],
     wide_ok: bool,
 ) -> Vec<TableHit> {
-    if lines.len() < 2 {
-        return Vec::new();
-    }
-    let bands = detect_column_bands_for_tables(lines);
-    if bands.iter().all(|b| matches!(b, ColumnBand::Full(_))) {
-        return scan_aligned_grids_opts(lines, tol_mult, covered, wide_ok);
-    }
+    BandedPage::new(lines).scan(tol_mult, covered, wide_ok)
+}
 
-    // Baseline-y ranges of each page line, for mapping a cloned stream line
-    // back to the page line it came from.
-    let mut ranges: Vec<(f64, f64, usize)> = Vec::with_capacity(lines.len());
-    for (i, l) in lines.iter().enumerate() {
-        if l.is_empty() {
-            continue;
+/// A page's lines split into the column streams the grid scan reads, so that
+/// several scans of one page band it once.
+pub(super) struct BandedPage<'a> {
+    lines: &'a [Vec<Span>],
+    /// Each stream with the page line its lines come from; `None` for a page
+    /// without a genuine column band, which is scanned whole.
+    streams: Option<Vec<(Vec<Vec<Span>>, Vec<usize>)>>,
+}
+
+impl<'a> BandedPage<'a> {
+    pub(super) fn new(lines: &'a [Vec<Span>]) -> Self {
+        if lines.len() < 2 {
+            return BandedPage { lines, streams: None };
         }
-        let lo = l.iter().map(|s| s.y).fold(f64::INFINITY, f64::min);
-        let hi = l.iter().map(|s| s.y).fold(f64::NEG_INFINITY, f64::max);
-        ranges.push((lo, hi, i));
-    }
+        let bands = detect_column_bands_for_tables(lines);
+        if bands.iter().all(|b| matches!(b, ColumnBand::Full(_))) {
+            return BandedPage { lines, streams: None };
+        }
 
-    // `scan_aligned_grids_opts` only reads `start`/`end` from `covered`; empty
-    // rows and a zero bbox are enough to translate the page-level covered
-    // ranges into a stream's local indices.
-    let dummy = |start: usize, end: usize| TableHit {
-        start,
-        end,
-        rows: Vec::new(),
-        bbox: BoundingBox::new(0.0, 0.0, 0.0, 0.0),
-    };
-
-    let mut hits: Vec<TableHit> = Vec::new();
-    for band in bands {
-        let streams: Vec<Vec<Vec<Span>>> = match band {
-            ColumnBand::Full(rows) => vec![rows],
-            ColumnBand::Columns { left, right } => vec![left, right],
-            ColumnBand::Stacks(columns) => columns,
-        };
-        for stream in streams {
-            if stream.len() < 2 {
+        // Baseline-y ranges of each page line, for mapping a cloned stream line
+        // back to the page line it came from.
+        let mut ranges: Vec<(f64, f64, usize)> = Vec::with_capacity(lines.len());
+        for (i, l) in lines.iter().enumerate() {
+            if l.is_empty() {
                 continue;
             }
-            let index_map = stream_index_map(&stream, &ranges);
+            let lo = l.iter().map(|s| s.y).fold(f64::INFINITY, f64::min);
+            let hi = l.iter().map(|s| s.y).fold(f64::NEG_INFINITY, f64::max);
+            ranges.push((lo, hi, i));
+        }
+        let mut streams = Vec::new();
+        for band in bands {
+            let columns: Vec<Vec<Vec<Span>>> = match band {
+                ColumnBand::Full(rows) => vec![rows],
+                ColumnBand::Columns { left, right } => vec![left, right],
+                ColumnBand::Stacks(columns) => columns,
+            };
+            for stream in columns.into_iter().filter(|stream| stream.len() >= 2) {
+                let index_map = stream_index_map(&stream, &ranges);
+                streams.push((stream, index_map));
+            }
+        }
+        BandedPage { lines, streams: Some(streams) }
+    }
+
+    /// Scan the page for grids; see [`scan_aligned_grids_banded`].
+    pub(super) fn scan(&self, tol_mult: f64, covered: &[TableHit], wide_ok: bool) -> Vec<TableHit> {
+        let Some(streams) = &self.streams else {
+            return scan_aligned_grids_opts(self.lines, tol_mult, covered, wide_ok);
+        };
+        // `scan_aligned_grids_opts` only reads `start`/`end` from `covered`; empty
+        // rows and a zero bbox are enough to translate the page-level covered
+        // ranges into a stream's local indices.
+        let dummy = |start: usize, end: usize| TableHit {
+            start,
+            end,
+            rows: Vec::new(),
+            bbox: BoundingBox::new(0.0, 0.0, 0.0, 0.0),
+        };
+
+        let mut hits: Vec<TableHit> = Vec::new();
+        for (stream, index_map) in streams {
             let mut local_covered: Vec<TableHit> = Vec::new();
             let mut run: Option<usize> = None;
             for (local, &orig) in index_map.iter().enumerate() {
@@ -108,7 +131,7 @@ pub(super) fn scan_aligned_grids_banded(
                 local_covered.push(dummy(s, index_map.len() - 1));
             }
 
-            for sh in scan_aligned_grids_opts(&stream, tol_mult, &local_covered, wide_ok) {
+            for sh in scan_aligned_grids_opts(stream, tol_mult, &local_covered, wide_ok) {
                 let start = index_map[sh.start];
                 let end = index_map[sh.end];
                 if start <= end {
@@ -121,6 +144,6 @@ pub(super) fn scan_aligned_grids_banded(
                 }
             }
         }
+        hits
     }
-    hits
 }

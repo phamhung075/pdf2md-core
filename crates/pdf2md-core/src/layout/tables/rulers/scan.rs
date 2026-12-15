@@ -40,8 +40,9 @@ pub fn find_tables(lines: &[Vec<Span>]) -> Vec<TableHit> {
     // its finer segmentation replaces that hit. It never invents a table the
     // strict geometry does not see, so it cannot turn ordinary address/prose
     // blocks into spurious grids.
-    let mut hits = scan_aligned_grids_banded(lines, 1.0, &[], false);
-    let wide_hits = scan_aligned_grids_banded(lines, 1.0, &[], true);
+    let page = BandedPage::new(lines);
+    let mut hits = page.scan(1.0, &[], false);
+    let wide_hits = page.scan(1.0, &[], true);
     for wh in wide_hits {
         let Some(pos) = hits
             .iter()

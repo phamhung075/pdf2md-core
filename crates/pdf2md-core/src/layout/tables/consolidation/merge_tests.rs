@@ -56,3 +56,18 @@ fn word_starting_on_the_edge_still_splits_the_slots() {
     let out = merged(&table(vec![word("Saint Vincent and the", 56.7, 105.8), word("bb", 158.7, 162.0), word("58b", 186.2, 195.6)]));
     assert_eq!(out[0].len(), 4, "{out:?}");
 }
+
+/// Only a column's own words tell whether it runs into the next one: a long
+/// label further left, reaching past both, merges nothing.
+#[test]
+fn a_long_label_left_of_a_pair_does_not_merge_it() {
+    let rulers = [0.0, 50.0, 100.0, 150.0];
+    let info = [
+        row(vec![word("Total of all the regions", 0.0, 120.0), word("7", 150.0, 155.0)]),
+        row(vec![word("North", 0.0, 25.0), word("12", 50.0, 60.0), word("8", 150.0, 155.0)]),
+        row(vec![word("South", 0.0, 25.0), word("31", 100.0, 110.0), word("9", 150.0, 155.0)]),
+    ];
+    let cells: Vec<Vec<String>> = (0..3).map(|ri| bucket(&info, ri, &rulers)).collect();
+    let (out, kept) = merge_complementary_columns(cells.clone(), &[0, 1, 2], &info, &rulers, TOL);
+    assert_eq!((out, kept), (cells, rulers.to_vec()));
+}

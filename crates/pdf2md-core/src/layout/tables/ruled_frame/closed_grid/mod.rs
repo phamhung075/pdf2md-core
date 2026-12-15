@@ -209,7 +209,11 @@ fn without_highlights(lines: &[Vec<Span>], boxes: &[(f64, f64, f64, f64)]) -> Ve
         let first = lines.iter().flatten().filter(within).filter(|s| !s.text.trim().is_empty()).min_by(|a, b| a.x.total_cmp(&b.x));
         first.is_some_and(|s| (s.x - b.0).abs() <= HIGHLIGHT_PADDING_EM * s.size)
     };
-    boxes.iter().filter(|b| !(boxes.iter().any(|c| inset(b, c)) && hugs(b))).copied().collect()
+    let inside = |b: &(f64, f64, f64, f64)| boxes.iter().any(|c| inset(b, c));
+    // Both must hold; the one with less to read goes first.
+    let text_first = lines.iter().map(Vec::len).sum::<usize>() < boxes.len();
+    let highlight = |b: &(f64, f64, f64, f64)| if text_first { hugs(b) && inside(b) } else { inside(b) && hugs(b) };
+    boxes.iter().filter(|b| !highlight(b)).copied().collect()
 }
 
 /// Read every closed grid of the page ([`closed_table_areas`]) standing in

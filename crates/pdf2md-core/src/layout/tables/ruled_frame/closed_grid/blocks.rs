@@ -9,6 +9,7 @@
 
 use super::cells::Piece;
 use super::geometry::Grid;
+use std::collections::BTreeMap;
 
 /// A heading is at least this many times the size of the text under it.
 const MIN_HEADING_RATIO: f64 = 1.1;
@@ -46,16 +47,18 @@ pub(super) fn drop_text_blocks(grid: &Grid, pieces: &mut Vec<Piece>) {
 /// Are the cells of `pieces` blocks: most of them in every row and in every
 /// column?
 pub(super) fn cells_are_blocks(pieces: &[Piece]) -> bool {
-    let mut at: Vec<(usize, usize)> = pieces.iter().map(|p| (p.row, p.col)).collect();
-    at.sort_unstable();
-    at.dedup();
-    let cells: Vec<((usize, usize), bool)> = at
-        .into_iter()
-        .map(|rc| (rc, is_block(&pieces.iter().filter(|p| (p.row, p.col) == rc).collect::<Vec<_>>())))
-        .collect();
-    let mostly = |of: &dyn Fn(&(usize, usize)) -> bool| {
-        let own = cells.iter().filter(|(rc, _)| of(rc));
-        2 * own.clone().filter(|(_, block)| *block).count() > own.count()
-    };
-    !cells.is_empty() && cells.iter().all(|&((r, c), _)| mostly(&|rc| rc.0 == r) && mostly(&|rc| rc.1 == c))
+    let mut cells: BTreeMap<(usize, usize), Vec<&Piece>> = BTreeMap::new();
+    for p in pieces {
+        cells.entry((p.row, p.col)).or_default().push(p);
+    }
+    // Cells and blocks of each row and of each column.
+    let (mut rows, mut cols) = (BTreeMap::new(), BTreeMap::new());
+    for (&(row, col), cell) in &cells {
+        let block = usize::from(is_block(cell));
+        for (n, blocks) in [rows.entry(row).or_insert((0usize, 0usize)), cols.entry(col).or_insert((0, 0))] {
+            *n += 1;
+            *blocks += block;
+        }
+    }
+    !cells.is_empty() && rows.values().chain(cols.values()).all(|(n, blocks)| 2 * blocks > *n)
 }

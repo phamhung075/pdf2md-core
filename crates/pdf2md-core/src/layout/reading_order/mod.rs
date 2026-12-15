@@ -229,6 +229,9 @@ mod body_size_tests;
 mod zone_tests;
 
 #[cfg(test)]
+mod side_gates_tests;
+
+#[cfg(test)]
 mod band_repair_tests;
 
 #[cfg(test)]
