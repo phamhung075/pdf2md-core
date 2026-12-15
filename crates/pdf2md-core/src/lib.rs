@@ -177,6 +177,12 @@ mod regression_tests_ruled_report_tables;
 #[cfg(test)]
 mod regression_tests_exhibit_tables;
 #[cfg(test)]
+mod regression_tests_closed_grid;
+#[cfg(test)]
+mod regression_tests_closed_grid_guards;
+#[cfg(test)]
+mod regression_tests_closed_grid_records;
+#[cfg(test)]
 mod regression_tests_actual_text;
 #[cfg(test)]
 mod regression_tests_rule_bands;

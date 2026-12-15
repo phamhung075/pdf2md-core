@@ -17,6 +17,8 @@ struct GlyphPrefix {
     cell_rects: Vec<(f64, f64, f64, f64)>,
     /// Every painted subpath's bounding box (chart plot recognition).
     ink: Vec<InkBox>,
+    /// Boxes drawn as a frame with `re` (cells of a closed grid).
+    framed: Vec<(f64, f64, f64, f64)>,
     /// Filled rectangles with their colours (labelled bar charts).
     fills: Vec<FillRect>,
     /// Spans a later opaque cover hides, removed from `spans`.
@@ -110,6 +112,7 @@ fn extract_glyph_prefix(doc: &Document, page_id: ObjectId) -> Result<GlyphPrefix
         vertical_segs,
         cell_rects,
         ink,
+        framed,
         fills,
         vertical_up_chars,
         vertical_down_chars,
@@ -127,6 +130,7 @@ fn extract_glyph_prefix(doc: &Document, page_id: ObjectId) -> Result<GlyphPrefix
         vertical_segs,
         cell_rects,
         ink,
+        framed,
         fills,
         occluded,
         vertical_up_chars,
@@ -199,6 +203,7 @@ pub fn extract_page_glyphs(
         mut vertical_segs,
         mut cell_rects,
         mut ink,
+        mut framed,
         fills,
         occluded: _,
         vertical_up_chars,
@@ -228,6 +233,7 @@ pub fn extract_page_glyphs(
             underline_segs: &mut underline_segs,
             vertical_segs: &mut vertical_segs,
             cell_rects: &mut cell_rects,
+            framed: &mut framed,
             ink: &mut ink,
         };
         let upright = turn_page_upright(&mut spans, vertical_up_chars >= vertical_down_chars, rules);
@@ -325,6 +331,15 @@ pub fn extract_page_glyphs(
     } else {
         build_lines(&horizontal_spans)
     };
+    // A closed grid is a table: its rules are no plot ink beside its row
+    // numbers, and its columns are no reading columns.
+    let tables = if detect_tables {
+        framed.extend(&cell_rects);
+        crate::layout::tables::ruled_frame::closed_table_areas(&lines, &vertical_segs, &underline_segs, &framed)
+    } else {
+        Vec::new()
+    };
+    ink.retain(|b| !tables.iter().any(|t| t.draws(b)));
     // Vector charts: their tick, data and legend labels leave the page's lines
     // before table, heading and reading-order analysis (one placeholder line
     // keeps each chart's place) and come back as one block after rendering.
@@ -349,6 +364,7 @@ pub fn extract_page_glyphs(
         page_height,
         page_width,
         charts: &charts,
+        tables: &tables,
     };
     let (mut text, hits) = render_page_regions(&ctx, &mut lines);
     let table_rendered = !hits.is_empty();

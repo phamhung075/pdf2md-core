@@ -55,6 +55,7 @@ pub(super) struct PageRules<'a> {
     pub underline_segs: &'a mut Vec<(f64, f64, f64)>,
     pub vertical_segs: &'a mut Vec<(f64, f64, f64)>,
     pub cell_rects: &'a mut Vec<(f64, f64, f64, f64)>,
+    pub framed: &'a mut Vec<(f64, f64, f64, f64)>,
     pub ink: &'a mut Vec<InkBox>,
 }
 
@@ -117,7 +118,7 @@ fn turn_rules(frame: &UprightFrame, rules: PageRules<'_>) {
         .collect();
     *rules.underline_segs = horizontal;
     *rules.vertical_segs = vertical;
-    for r in rules.cell_rects.iter_mut() {
+    for r in rules.cell_rects.iter_mut().chain(rules.framed.iter_mut()) {
         *r = frame.apply_box(r.0, r.1, r.2, r.3);
     }
     for b in rules.ink.iter_mut() {
@@ -156,6 +157,7 @@ pub(super) fn read_cross_text(cross_spans: &[Span], page_height: f64, page_width
         page_height,
         page_width,
         charts: &[],
+        tables: &[],
     };
     let text = render_page_regions(&ctx, &mut lines).0;
     let blocks = if detect_layout {

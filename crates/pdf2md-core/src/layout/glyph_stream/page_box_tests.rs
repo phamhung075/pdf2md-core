@@ -31,6 +31,7 @@ fn empty_walk(spans: Vec<Span>) -> GlyphWalk {
         vertical_segs: Vec::new(),
         cell_rects: Vec::new(),
         ink: Vec::new(),
+        framed: Vec::new(),
         fills: Vec::new(),
         vertical_up_chars: 0,
         vertical_down_chars: 0,

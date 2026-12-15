@@ -197,6 +197,8 @@ struct GlyphWalk {
     cell_rects: Vec<(f64, f64, f64, f64)>,
     /// Every painted subpath's device bounding box (see [`ink`]).
     ink: Vec<InkBox>,
+    /// Boxes drawn as a frame with `re` (see [`ink`]).
+    framed: Vec<(f64, f64, f64, f64)>,
     /// Filled rectangles with their colours (see [`fills`]).
     fills: Vec<FillRect>,
     vertical_up_chars: usize,

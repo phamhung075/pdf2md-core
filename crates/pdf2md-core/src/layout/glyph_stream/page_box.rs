@@ -161,6 +161,7 @@ pub(super) fn clip_walk_to_box(walk: &mut GlyphWalk, b: BoxRect) -> usize {
     walk.underline_segs.retain(|&(y, x0, x1)| rect_on_page((x0, y, x1, y), b, bleed));
     walk.vertical_segs.retain(|&(x, y0, y1)| rect_on_page((x, y0, x, y1), b, bleed));
     walk.cell_rects.retain(|&r| rect_on_page(r, b, bleed));
+    walk.framed.retain(|&r| rect_on_page(r, b, bleed));
     walk.ink.retain(|i| rect_on_page((i.x0, i.y0, i.x1, i.y1), b, bleed));
     walk.fills.retain(|f| rect_on_page((f.x0, f.y0, f.x1, f.y1), b, bleed));
     before - walk.spans.len()

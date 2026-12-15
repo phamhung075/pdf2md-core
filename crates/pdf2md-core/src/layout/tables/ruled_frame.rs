@@ -26,6 +26,7 @@
 //! full-page extent cannot annex rows below the table.
 
 mod boxed;
+mod closed_grid;
 mod detect;
 mod gutter;
 mod header_frame;
@@ -39,6 +40,7 @@ mod strip;
 use model::{
     build_frame_table, row_rules_of, frame_encloses_single_cells, frame_is_cell_grid, hit_folds_values_only, is_grid_frame,
 };
+pub(crate) use closed_grid::{apply_closed_grid_model, closed_table_areas, TableArea};
 use boxed::{every_box_labelled, has_side_sibling};
 use detect::find_frames;
 use open_edges::is_open_table;

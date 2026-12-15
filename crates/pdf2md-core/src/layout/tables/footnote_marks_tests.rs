@@ -362,3 +362,12 @@ fn raised_plus_after_a_label_is_a_mark() {
     let out = mark_cell_footnotes(&[line], vec![hit(vec![vec!["Official+", "12.9"]])]);
     assert_eq!(out[0].rows[0], vec!["Official$^{+}$", "12.9"]);
 }
+
+#[test]
+fn only_a_blank_under_touching_glyphs_and_off_their_line_is_left_out() {
+    let left = |blank_y: f64, next_x: f64| without_covered_blanks(&[sp("loan", 100.0, 500.0, 8.0), sp(" ", 112.0, blank_y, 8.0), sp("book", next_x, 500.0, 8.0)]).len();
+    assert_eq!(left(496.0, 116.0), 2);
+    // On their own line it is a word space the font's widths hide.
+    assert_eq!(left(500.0, 116.0), 3);
+    assert_eq!(left(496.0, 119.0), 3);
+}

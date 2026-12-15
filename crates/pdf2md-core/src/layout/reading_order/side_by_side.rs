@@ -20,6 +20,7 @@
 use super::*;
 use super::side_by_side_text::{is_prose, is_value_side, is_value_token};
 use crate::layout::charts::ChartBlock;
+use crate::layout::tables::ruled_frame::TableArea;
 
 /// Two runs closer than this many ems (of the later run's size) between the
 /// first's advance end and the second's origin touch.
@@ -143,6 +144,8 @@ struct Frame<'a> {
     /// The page's charts, whose text left the lines for one placeholder line
     /// each (`split_charts`).
     charts: &'a [ChartBlock],
+    /// The page's closed grids.
+    tables: &'a [TableArea],
 }
 
 impl Frame<'_> {
@@ -209,6 +212,10 @@ impl Frame<'_> {
         for (a, b) in line_inks(line) {
             f = subtract(&f, a, b);
         }
+        // A closed grid's own columns are no gutter.
+        for (a, b) in line.first().into_iter().flat_map(|s| self.tables.iter().filter_map(|t| t.across(s.y))) {
+            f = subtract(&f, a, b);
+        }
         self.gutters(&f)
     }
 }
@@ -225,11 +232,24 @@ pub(crate) fn split_side_by_side(
 }
 
 /// [`split_side_by_side`] on a page whose `charts` left its lines.
+#[cfg(test)]
 pub(crate) fn split_side_by_side_charts(
     lines: &[Vec<Span>],
     page_height: f64,
     rules: &[(f64, f64, f64)],
     charts: &[ChartBlock],
+) -> Option<Vec<PageRegion>> {
+    split_side_by_side_around(lines, page_height, rules, charts, &[])
+}
+
+/// [`split_side_by_side`] on a page whose `charts` left its lines and whose
+/// closed grids `tables` are kept whole.
+pub(crate) fn split_side_by_side_around(
+    lines: &[Vec<Span>],
+    page_height: f64,
+    rules: &[(f64, f64, f64)],
+    charts: &[ChartBlock],
+    tables: &[TableArea],
 ) -> Option<Vec<PageRegion>> {
     let inks: Vec<(f64, f64)> = lines.iter().flat_map(|l| line_inks(l)).collect();
     let x0 = inks.iter().map(|e| e.0).fold(f64::INFINITY, f64::min);
@@ -239,7 +259,7 @@ pub(crate) fn split_side_by_side_charts(
     }
     let body = body_size_for(lines);
     let min_gutter = MIN_GUTTER_EM * body;
-    let frame = Frame { x0, x1, min_gutter, body, page_height, rules, charts };
+    let frame = Frame { x0, x1, min_gutter, body, page_height, rules, charts, tables };
 
     let mut regions = Vec::new();
     let mut full: Vec<Vec<Span>> = Vec::new();
@@ -388,41 +408,12 @@ fn band_at(lines: &[Vec<Span>], i: usize, frame: &Frame) -> Option<Band> {
     // A paragraph of a prose side beside a figure runs on into full-width
     // lines under the band: they are read with that side, before the figure
     // when the prose is on the left.
-    let Some((prose_left, n)) = run_on(lines, end, &left, &right, frame) else {
+    let Some((prose_left, n)) = tail::run_on(lines, end, &left, &right, frame) else {
         return Some(Band { end, tail, rows: panels::rows(left, right, gx, panels, frame) });
     };
     let side = if prose_left { &mut left } else { &mut right };
     side.extend(lines[end..end + n].iter().cloned());
     Some(Band { end: end + n, tail, rows: panels::rows(left, right, gx, panels, frame) })
-}
-
-/// Lines from `end` on that carry on the unfinished last paragraph of the one
-/// prose side of a band (the other side being a figure): `(prose side is
-/// left, line count)`. The first starts at or left of the prose side's left
-/// edge, at its size, within a paragraph's leading below its last line; the
-/// rest each continue the line above.
-fn run_on(lines: &[Vec<Span>], end: usize, left: &[Vec<Span>], right: &[Vec<Span>], frame: &Frame) -> Option<(bool, usize)> {
-    let prose_left = is_prose(left);
-    if prose_left == is_prose(right) {
-        return None;
-    }
-    let side = if prose_left { left } else { right };
-    let last = side.last()?;
-    let text: String = last.iter().map(|s| s.text.as_str()).collect();
-    if text.trim_end().ends_with(SENTENCE_ENDS) {
-        return None;
-    }
-    let side_x = side.iter().filter_map(|l| first_ink(l)).map(|f| f.0).fold(f64::INFINITY, f64::min);
-    let first = lines.get(end).filter(|l| !frame.in_margin(l))?;
-    let (_, x, em) = next_line(last, first)?;
-    if x > side_x + CONTINUATION_X_EM * em {
-        return None;
-    }
-    let mut n = 1;
-    while lines.get(end + n).is_some_and(|l| !frame.in_margin(l) && continues(&lines[end + n - 1], l)) {
-        n += 1;
-    }
-    Some((prose_left, n))
 }
 
 /// Whether a line has ink on both sides of `gx` or across it.

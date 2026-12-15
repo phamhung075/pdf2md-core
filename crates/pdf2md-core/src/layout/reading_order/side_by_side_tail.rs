@@ -97,3 +97,32 @@ pub(super) fn body_end(lines: &[Vec<Span>], start: usize, end: usize, gx: f64, f
     let across = |k: usize| frame.chart_of(&lines[k]).is_some_and(|c| c.x0 < gx && c.x1 > gx);
     (start + 1..end).rev().take_while(|&k| across(k)).last().unwrap_or(end)
 }
+
+/// Lines from `end` on that carry on the unfinished last paragraph of the one
+/// prose side of a band (the other side being a figure): `(prose side is
+/// left, line count)`. The first starts at or left of the prose side's left
+/// edge, at its size, within a paragraph's leading below its last line; the
+/// rest each continue the line above.
+pub(super) fn run_on(lines: &[Vec<Span>], end: usize, left: &[Vec<Span>], right: &[Vec<Span>], frame: &Frame) -> Option<(bool, usize)> {
+    let prose_left = is_prose(left);
+    if prose_left == is_prose(right) {
+        return None;
+    }
+    let side = if prose_left { left } else { right };
+    let last = side.last()?;
+    let text: String = last.iter().map(|s| s.text.as_str()).collect();
+    if text.trim_end().ends_with(SENTENCE_ENDS) {
+        return None;
+    }
+    let side_x = side.iter().filter_map(|l| first_ink(l)).map(|f| f.0).fold(f64::INFINITY, f64::min);
+    let first = lines.get(end).filter(|l| !frame.in_margin(l))?;
+    let (_, x, em) = next_line(last, first)?;
+    if x > side_x + CONTINUATION_X_EM * em {
+        return None;
+    }
+    let mut n = 1;
+    while lines.get(end + n).is_some_and(|l| !frame.in_margin(l) && continues(&lines[end + n - 1], l)) {
+        n += 1;
+    }
+    Some((prose_left, n))
+}

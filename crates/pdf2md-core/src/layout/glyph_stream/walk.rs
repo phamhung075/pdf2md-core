@@ -465,7 +465,7 @@ pub(super) fn walk_glyphs(
                 underline_segs.extend(sub.underline_segs);
                 vertical_segs.extend(sub.vertical_segs);
                 cell_rects.extend(sub.cell_rects);
-                ink.merge(sub.ink);
+                ink.merge(sub.ink, sub.framed);
                 fills.merge(sub.fills);
                 vertical_up_chars += sub.vertical_up_chars;
                 vertical_down_chars += sub.vertical_down_chars;
@@ -481,6 +481,7 @@ pub(super) fn walk_glyphs(
         vertical_segs,
         cell_rects,
         ink: ink.boxes,
+        framed: ink.framed,
         fills: fills.rects,
         vertical_up_chars,
         vertical_down_chars,

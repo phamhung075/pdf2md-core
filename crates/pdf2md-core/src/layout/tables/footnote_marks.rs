@@ -55,7 +55,7 @@ const MARK_SYMBOLS: [char; 7] = ['*', '†', '‡', '§', '¶', '#', '+'];
 const MARKED_YEARS: std::ops::RangeInclusive<u32> = 1800..=2099;
 const YEAR_DIGITS: usize = 4;
 
-fn is_year(word: &str) -> bool {
+pub(super) fn is_year(word: &str) -> bool {
     word.len() == YEAR_DIGITS && word.parse().is_ok_and(|y: u32| MARKED_YEARS.contains(&y))
 }
 
@@ -242,9 +242,29 @@ fn base_word(line: &[Span], i: usize, label_size: f64) -> Option<String> {
     (ends_as_label(&word) || is_year(&word) || (letter_mark && is_alphanumeric_label(&word))).then_some(word)
 }
 
+/// Ink on either side of a blank closer than this many em leaves no room for a
+/// word space. When the blank also stands off the baseline of one of them, it
+/// lies under the glyphs: padding of another run, no word break. (On one
+/// baseline the font's widths may simply be wrong.)
+const MAX_COVERED_BLANK_GAP_EM: f64 = 0.1;
+
+/// `line` without the blanks that lie under touching glyphs
+/// ([`MAX_COVERED_BLANK_GAP_EM`]).
+pub(super) fn without_covered_blanks(line: &[Span]) -> Vec<Span> {
+    let blank = |s: &Span| s.text.trim().is_empty();
+    let covered = |i: usize| {
+        let before = line[..i].iter().rev().find(|s| !blank(s));
+        let after = line[i + 1..].iter().find(|s| !blank(s));
+        let off = |s: &Span| (s.y - line[i].y).abs() >= MIN_RISE_EM * s.size;
+        matches!((before, after), (Some(a), Some(b)) if gap(a, b) < MAX_COVERED_BLANK_GAP_EM * a.size && (off(a) || off(b)))
+    };
+    (0..line.len()).filter(|&i| !blank(&line[i]) || !covered(i)).map(|i| line[i].clone()).collect()
+}
+
 /// `(glued, rendered)` for every footnote marker on `line`: the token the cell
 /// builder produced (`loans1`) and its rendering (`loans$^{1}$`).
 fn line_marks(line: &[Span]) -> Vec<(String, String)> {
+    let line = &without_covered_blanks(line);
     let mut out = Vec::new();
     for (i, s) in line.iter().enumerate().skip(1) {
         let mark = compact_mark(&s.text);
@@ -329,19 +349,20 @@ pub(super) fn is_mark_only_line(line: &[Span]) -> bool {
     line.iter().any(|s| !s.text.trim().is_empty()) && line.iter().all(|s| s.text.trim().is_empty() || is_mark_text(s.text.trim()))
 }
 
-/// `labels` with the marks of the mark-only line above them merged in, left
-/// to right: one visual line again, read by [`line_marks`]. The mark line's
-/// blank runs are left out (a mark follows its label, not a space).
-fn with_marks_above(marks: &[Span], labels: &[Span]) -> Vec<Span> {
-    let marks = marks.iter().filter(|s| !s.text.trim().is_empty());
+/// `labels` with the marks of the line above them merged in, left to right:
+/// one visual line again, read by [`line_marks`]. Marks are read on a line of
+/// their own, or on that of a cell set higher in the row; only the marks are
+/// taken from it.
+fn with_marks_above(above: &[Span], labels: &[Span]) -> Vec<Span> {
+    let marks = above.iter().filter(|s| is_mark_text(s.text.trim()));
     let mut merged: Vec<Span> = labels.iter().chain(marks).cloned().collect();
     merged.sort_by(|a, b| a.x.total_cmp(&b.x));
     merged
 }
 
 /// Render the footnote markers on every table's cells as `word$^{n}$`: those
-/// on a label's own visual line, and those on a mark-only line right above
-/// the labels they annotate.
+/// on a label's own visual line, and those read on the line right above the
+/// labels they annotate.
 pub fn mark_cell_footnotes(lines: &[Vec<Span>], mut hits: Vec<TableHit>) -> Vec<TableHit> {
     for hit in &mut hits {
         let end = hit.end.min(lines.len().saturating_sub(1));
@@ -349,10 +370,11 @@ pub fn mark_cell_footnotes(lines: &[Vec<Span>], mut hits: Vec<TableHit>) -> Vec<
             for (glued, rendered) in line_marks(line) {
                 rewrite(&mut hit.rows, &glued, &rendered, line);
             }
-            let Some(below) = lines.get(i + 1).filter(|_| i < end && is_mark_only_line(line)) else { continue };
-            let merged = with_marks_above(line, below);
-            for (glued, rendered) in line_marks(&merged) {
-                rewrite(&mut hit.rows, &glued, &rendered, below);
+            let Some(below) = lines.get(i + 1).filter(|_| i < end) else { continue };
+            // The marks standing on the line below itself are read in its turn.
+            let own = line_marks(below);
+            for (glued, rendered) in line_marks(&with_marks_above(line, below)).iter().filter(|mark| !own.contains(mark)) {
+                rewrite(&mut hit.rows, glued, rendered, below);
             }
         }
     }

@@ -69,6 +69,10 @@ impl Page {
     pub(crate) fn bar(&mut self, x: f64, y: f64, w: f64, h: f64, gray: f64) {
         self.ops.push(format!("q {gray} g {x:.2} {y:.2} {w:.2} {h:.2} re f Q"));
     }
+    /// Paint a closed path (four corners, not an `re`).
+    pub(crate) fn fill_path(&mut self, x0: f64, y0: f64, x1: f64, y1: f64, gray: f64) {
+        self.ops.push(format!("q {gray} g {x0:.2} {y0:.2} m {x1:.2} {y0:.2} l {x1:.2} {y1:.2} l {x0:.2} {y1:.2} l h f Q"));
+    }
     /// Wrap `words` into lines of at most `max_w` points at the body size,
     /// draw them from baseline `y` down, and return the next free baseline.
     pub(crate) fn para(&mut self, x: f64, mut y: f64, max_w: f64, text: &str) -> f64 {

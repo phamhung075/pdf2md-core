@@ -7,7 +7,7 @@
 
 use super::*;
 use crate::layout::reading_order::{
-    body_size_for, is_prose, is_value_token, scope_page_body_size, split_side_by_side_charts, PageRegion,
+    body_size_for, is_prose, is_value_token, scope_page_body_size, split_side_by_side_around, PageRegion,
 };
 use crate::layout::tables::TableHit;
 
@@ -23,6 +23,8 @@ pub(super) struct RegionCtx<'a> {
     pub page_width: f64,
     /// The page's charts (their text left the lines for placeholders).
     pub charts: &'a [crate::layout::charts::ChartBlock],
+    /// The page's closed grids: no region boundary runs through them.
+    pub tables: &'a [crate::layout::tables::ruled_frame::TableArea],
 }
 
 /// Nesting limit of the side-by-side split: a half can itself hold two
@@ -73,7 +75,7 @@ fn reads_as_table(h: &TableHit) -> bool {
 /// measured against the whole page's body size. Returns the text and every
 /// recovered table.
 pub(super) fn render_page_regions(ctx: &RegionCtx, lines: &mut Vec<Vec<Span>>) -> (String, Vec<TableHit>) {
-    let regions = if ctx.detect_layout { split_side_by_side_charts(lines, ctx.page_height, ctx.underline_segs, ctx.charts) } else { None };
+    let regions = if ctx.detect_layout { split_side_by_side_around(lines, ctx.page_height, ctx.underline_segs, ctx.charts, ctx.tables) } else { None };
     let Some(regions) = regions else {
         return render_region(ctx, lines, false);
     };
@@ -92,7 +94,7 @@ fn render_regions(
     all_hits: &mut Vec<TableHit>,
 ) {
     let run = |mut region: Vec<Vec<Span>>, parts: &mut Vec<String>, all_hits: &mut Vec<TableHit>| {
-        let nested = if depth < MAX_REGION_DEPTH { split_side_by_side_charts(&region, ctx.page_height, ctx.underline_segs, ctx.charts) } else { None };
+        let nested = if depth < MAX_REGION_DEPTH { split_side_by_side_around(&region, ctx.page_height, ctx.underline_segs, ctx.charts, ctx.tables) } else { None };
         if let Some(nested) = nested {
             render_regions(ctx, nested, depth + 1, parts, all_hits);
             return;
@@ -205,6 +207,14 @@ fn render_region(ctx: &RegionCtx, lines: &mut Vec<Vec<Span>>, prose_column: bool
             underline_segs,
             cell_rects,
         )
+    } else {
+        hits
+    };
+    // A grid whose every cell is bounded by drawn rules states its rows,
+    // columns and spanning cells exactly; it is read cell by cell whatever the
+    // passes above made of its text.
+    let hits = if detect_tables {
+        crate::layout::tables::ruled_frame::apply_closed_grid_model(&lines, hits, ctx.tables)
     } else {
         hits
     };

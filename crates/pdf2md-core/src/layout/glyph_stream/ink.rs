@@ -44,7 +44,15 @@ pub(super) struct InkTracker {
     /// Finished subpaths of the current path, waiting for a paint operator.
     pending: Vec<InkBox>,
     pub(super) boxes: Vec<InkBox>,
+    /// The `re` boxes of the current path.
+    pending_re: Vec<CellBox>,
+    /// Every `re` box painted with a stroke: a cell drawn as a frame. (Closed
+    /// `m`/`l` boxes are in `cell_rects`; a box only filled is a shade.)
+    pub(super) framed: Vec<CellBox>,
 }
+
+/// An axis-aligned box `(x0, y0, x1, y1)`.
+pub(super) type CellBox = (f64, f64, f64, f64);
 
 impl InkTracker {
     fn extend(&mut self, (x, y): (f64, f64)) {
@@ -63,8 +71,12 @@ impl InkTracker {
         }
     }
 
-    fn paint(&mut self) {
+    fn paint(&mut self, stroke: bool) {
         self.close_subpath();
+        let boxes = self.pending_re.drain(..);
+        if stroke {
+            self.framed.extend(boxes.take(MAX_INK_BOXES.saturating_sub(self.framed.len())));
+        }
         let room = MAX_INK_BOXES.saturating_sub(self.boxes.len());
         let n = self.pending.len().min(room);
         self.boxes.extend(self.pending.drain(..n));
@@ -89,20 +101,44 @@ impl InkTracker {
                 for corner in [(x, y), (x + w, y), (x + w, y + h), (x, y + h)] {
                     self.extend(ctm.apply(corner.0, corner.1));
                 }
+                self.pending_re.extend(self.current.map(|b| (b.x0, b.y0, b.x1, b.y1)));
                 self.close_subpath();
             }
-            "S" | "s" | "f" | "F" | "f*" | "B" | "B*" | "b" | "b*" => self.paint(),
+            "S" | "s" | "B" | "B*" | "b" | "b*" => self.paint(true),
+            "f" | "F" | "f*" => self.paint(false),
             "n" => {
                 self.current = None;
                 self.pending.clear();
+                self.pending_re.clear();
             }
             _ => {}
         }
     }
 
     /// Append a Form XObject's painted ink.
-    pub(super) fn merge(&mut self, sub: Vec<InkBox>) {
+    pub(super) fn merge(&mut self, sub: Vec<InkBox>, framed: Vec<CellBox>) {
+        self.framed.extend(framed.into_iter().take(MAX_INK_BOXES.saturating_sub(self.framed.len())));
         let room = MAX_INK_BOXES.saturating_sub(self.boxes.len());
         self.boxes.extend(sub.into_iter().take(room));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_stroked_re_boxes_are_frames() {
+        let mut ink = InkTracker::default();
+        let mut run = |operator: &str, operands: [f32; 4]| {
+            let operands = operands.into_iter().map(Object::Real).collect();
+            ink.observe(&Operation::new(operator, operands), &Mtx { a: 1.0, b: 0.0, c: 0.0, d: 1.0, e: 0.0, f: 0.0 });
+        };
+        for (paint, x) in [("S", 10.0), ("f", 20.0), ("n", 30.0), ("B", 40.0)] {
+            run("re", [x, 5.0, 8.0, 6.0]);
+            run(paint, [0.0; 4]);
+        }
+        assert_eq!(ink.framed, [(10.0, 5.0, 18.0, 11.0), (40.0, 5.0, 48.0, 11.0)]);
+        assert_eq!(ink.boxes.len(), 3);
     }
 }

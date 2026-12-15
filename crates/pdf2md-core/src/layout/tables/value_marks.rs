@@ -16,7 +16,7 @@
 //! value's end on its digits, and [`mark_value_footnotes`] renders it in the
 //! cell as a plain marker (`1 990^b`) instead of glued to the digits.
 
-use super::footnote_marks::PlacedWord;
+use super::footnote_marks::{is_year, PlacedWord};
 use super::rulers::TableHit;
 use crate::layout::glyph_stream::Span;
 
@@ -56,6 +56,25 @@ fn placed(s: &Span) -> PlacedWord<'_> {
 /// Is span `next` a footnote letter raised on span `prev`?
 pub(crate) fn is_value_mark_span(prev: &Span, next: &Span) -> bool {
     is_value_mark(&placed(next), &placed(prev))
+}
+
+/// What keeps the number `next` off the digits of `prev` it abuts when it sits
+/// on another baseline: the marker join when it is small and raised (a note
+/// number on a value, `4` + `13`; an exponent, `10` + `-6`), a space otherwise
+/// (a number of its own, set over the value). Read as part of the value it
+/// would change the figure. `None` when the two are one number, and for a
+/// year, whose note number [`super::footnote_marks`] renders.
+pub(super) fn number_join(prev: &Span, next: &Span) -> Option<char> {
+    let number = next.text.trim().trim_start_matches(['-', '\u{2212}', '\u{2013}']);
+    let base = prev.text.trim_end().rsplit(char::is_whitespace).next().unwrap_or("");
+    let size = prev.size.max(0.1);
+    let (rise, gap) = (next.y - prev.y, next.x - prev.x - prev.advance);
+    let figures = !number.is_empty() && number.chars().all(|c| c.is_ascii_digit()) && base.chars().last().is_some_and(|c| c.is_ascii_digit());
+    if !figures || is_year(base) || rise.abs() < MIN_RISE_EM * size || gap > MAX_ABUT_EM * size {
+        return None;
+    }
+    let raised = next.size <= MAX_MARK_SIZE_RATIO * size && (0.0..=MAX_RISE_EM * size).contains(&rise) && gap >= -MAX_ABUT_EM * size;
+    Some(if raised { VALUE_MARK_JOIN } else { ' ' })
 }
 
 /// `(glued, rendered)` for every value footnote letter on `line`: the token
