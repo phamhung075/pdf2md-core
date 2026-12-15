@@ -139,6 +139,8 @@ mod regression_tests_overprint;
 #[cfg(test)]
 mod regression_tests_repeated_caption;
 #[cfg(test)]
+mod regression_tests_headerless_continuation;
+#[cfg(test)]
 mod regression_tests_charts;
 #[cfg(test)]
 mod regression_tests_charts_guards;

@@ -20,11 +20,16 @@
 mod caption;
 mod continuation;
 mod heading_code;
+mod headerless;
+mod numeric_header;
+mod page_ink;
 mod title_block;
 
 use caption::{captions_differ, captions_same, last_caption, last_figure};
 use heading_code::last_heading_code;
 pub(crate) use caption::{caption_id, table_caption_id};
+pub(crate) use headerless::merge_headerless_continuations;
+pub(crate) use page_ink::PageInk;
 use title_block::{parallel_title, title_block};
 
 /// One GFM table inside a page chunk.

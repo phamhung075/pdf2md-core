@@ -273,6 +273,13 @@ pub fn convert_pdf_bytes_to_markdown(
     // reflow. Per-page blocks keep their own page assignment — only the emitted
     // document text is rejoined. See `xpage`.
     crate::xpage::merge_continuation_tables(&mut page_md);
+    // A continuation that repeats no header joins its table only when nothing
+    // stands between the halves, drawings included, and their regions line up.
+    // See `xpage`.
+    let page_ids = doc.get_pages();
+    crate::xpage::merge_headerless_continuations(&mut page_md, &block_items, |p| {
+        page_ids.get(&p).and_then(|&id| crate::xpage::PageInk::of_page(&doc, id))
+    });
     // A compound written mid-line, or a word written whole, on any page is
     // evidence for a wrap of it on every page.
     let doc_evidence = reflow::DocEvidence::from_text(page_md.iter().map(|(_, c)| c.as_str()));
