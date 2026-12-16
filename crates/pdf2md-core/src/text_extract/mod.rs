@@ -238,6 +238,8 @@ mod tests_common;
 #[cfg(test)]
 mod tests_part2;
 #[cfg(test)]
+mod tests_range_targets;
+#[cfg(test)]
 mod tests_scaled_tm;
 #[cfg(test)]
 mod tests_symbol_cmap;

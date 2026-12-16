@@ -31,9 +31,12 @@
 //! [`super::numbered_rows`].
 
 use super::header_rows::line_font_size;
+use super::leader_code_column::is_code;
+use super::leader_dates::parse_rows;
 use super::leader_header::{header_line, ruled_leader_header_band};
 use super::leader_rows::{
-    absorb_values, assign_values, is_mark_line, parse_leader_row, supported_columns, value_columns, values_left_of, LeaderRow, ValueColumn,
+    parse_leader_row,
+    absorb_values, assign_values, is_mark_line, supported_columns, value_columns, values_left_of, LeaderRow, ValueColumn,
 };
 use super::leader_split_rows::rejoin_split_rows;
 use super::numbered_rows::apply_line_numbers;
@@ -138,8 +141,8 @@ fn candidate_runs(lines: &[Vec<Span>], kinds: &[Option<RowKind>]) -> Vec<Vec<usi
 /// table a label-only line set wholly over the value columns is a panel
 /// heading ("Contributions to percent change") between row groups, unless it
 /// reads as a header line.
-fn fits(row: &LeaderRow, kind: RowKind, line: &[Span], cols: &[ValueColumn], gutter: f64, dense: bool) -> Option<Vec<usize>> {
-    let value_left = cols.first()?.x0;
+fn fits(row: &LeaderRow, kind: RowKind, line: &[Span], cols: &[ValueColumn], gutter: f64, dense: bool, codes: usize) -> Option<Vec<usize>> {
+    let value_left = values_left(row, cols, codes)?;
     if kind == RowKind::Section && row.label_x0 < value_left - gutter && row.label_x1 >= value_left - gutter {
         return header_line(line, cols).is_none().then(Vec::new);
     }
@@ -201,11 +204,12 @@ fn body_segments(
     cols: &[ValueColumn],
     gutter: f64,
     dense: bool,
+    codes: usize,
 ) -> Vec<Vec<(usize, Vec<String>)>> {
     let mut segments: Vec<Vec<(usize, Vec<String>)>> = vec![Vec::new()];
     for &i in run {
         let placed = match (rows[i].as_ref(), kinds[i]) {
-            (Some(row), Some(kind)) => fits(row, kind, &lines[i], cols, gutter, dense).map(|p| (row, p)),
+            (Some(row), Some(kind)) => fits(row, kind, &lines[i], cols, gutter, dense, codes).map(|p| (row, p)),
             _ => None,
         };
         let Some((row, placed)) = placed else {
@@ -305,11 +309,12 @@ fn reclassify_label_lines(
     kinds: &[Option<RowKind>],
     run: &[usize],
     cols: &[ValueColumn],
+    codes: usize,
 ) -> (Vec<Option<LeaderRow>>, Vec<Option<RowKind>>) {
     let (mut rows, mut kinds) = (rows.to_vec(), kinds.to_vec());
-    let value_left = cols.first().map_or(f64::NEG_INFINITY, |c| c.x0);
     for &i in run {
         let Some(row) = rows[i].as_ref() else { continue };
+        let value_left = values_left(row, cols, codes).unwrap_or(f64::NEG_INFINITY);
         let k = values_left_of(row, value_left);
         let rest_in_area = row.values.get(k).is_some_and(|v| v.x0 >= value_left);
         if kinds[i] == Some(RowKind::Plain) && k > 0 && rest_in_area && row.label_x1 < value_left {
@@ -334,13 +339,15 @@ fn run_tables(
     kinds: &[Option<RowKind>],
     run: &[usize],
     rules: &[(f64, f64, f64)],
+    texts: bool,
 ) -> (Vec<TableHit>, bool) {
     let anchors = run_anchors(rows, kinds, run);
     let Some(cols) = run_columns(rows, &anchors) else { return (Vec::new(), false) };
-    let (rows, kinds) = reclassify_label_lines(rows, kinds, run, &cols);
+    let codes = if texts { leading_codes(rows, run, &cols) } else { 0 };
+    let (rows, kinds) = reclassify_label_lines(rows, kinds, run, &cols, codes);
     let gutter = min_gutter_for(line_font_size(&lines[run[0]]));
     let mut tables: Vec<TableHit> = Vec::new();
-    for seg in body_segments(lines, &rows, &kinds, run, &cols, gutter, anchors.dense) {
+    for seg in body_segments(lines, &rows, &kinds, run, &cols, gutter, anchors.dense, codes) {
         let floor = tables.last().map(|t| t.end);
         tables.extend(segment_table(lines, &rows, &kinds, seg, &cols, &anchors, floor, rules));
     }
@@ -383,19 +390,69 @@ pub fn apply_leader_table_model(lines: &[Vec<Span>], hits: Vec<TableHit>) -> Vec
 /// x1)`: a header group label set over a rule spans the columns under it.
 pub fn apply_leader_table_model_with_rules(lines: &[Vec<Span>], hits: Vec<TableHit>, rules: &[(f64, f64, f64)]) -> Vec<TableHit> {
     let lines = &rejoin_split_rows(lines);
-    let rows: Vec<Option<LeaderRow>> = lines.iter().map(|l| parse_leader_row(l)).collect();
+    let (rows, text_columns) = parse_rows(lines);
+    if !text_columns {
+        return rebuild(lines, &rows, hits, rules);
+    }
+    // Text columns read more rows, not always a better table: a table already
+    // complete without them stays.
+    let plain: Vec<Option<LeaderRow>> = lines.iter().map(|l| parse_leader_row(l)).collect();
+    let before = rebuild(lines, &plain, hits.clone(), rules);
+    let mut out = rebuilt_tables(lines, &rows, &hits, rules, true);
+    out.retain(|t| !before.iter().any(|b| is_complete(b, t, &rows)));
+    let kept: Vec<TableHit> = before.into_iter().filter(|b| out.iter().all(|t| b.end < t.start || b.start > t.end)).collect();
+    out.extend(kept);
+    out.sort_by_key(|h| h.start);
+    out
+}
+
+/// Whether table `hit` holds every data row of `other` in at least as many
+/// columns.
+fn is_complete(hit: &TableHit, other: &TableHit, rows: &[Option<LeaderRow>]) -> bool {
+    let columns = |t: &TableHit| t.rows.iter().map(Vec::len).max().unwrap_or(0);
+    columns(hit) >= columns(other)
+        && (other.start..=other.end)
+            .filter(|&i| rows[i].as_ref().is_some_and(|r| !r.values.is_empty()))
+            .all(|i| (hit.start..=hit.end).contains(&i))
+}
+
+/// `hits` with the dot-leader and dense tables read from `rows` in place of
+/// the generic ones they overlap.
+fn rebuild(lines: &[Vec<Span>], rows: &[Option<LeaderRow>], hits: Vec<TableHit>, rules: &[(f64, f64, f64)]) -> Vec<TableHit> {
+    let tables = rebuilt_tables(lines, rows, &hits, rules, false);
+    if tables.is_empty() {
+        return hits;
+    }
+    let mut out: Vec<TableHit> = hits.into_iter().filter(|h| tables.iter().all(|t| disjoint(h, t))).collect();
+    out.extend(tables);
+    out.sort_by_key(|h| h.start);
+    out
+}
+
+fn disjoint(a: &TableHit, b: &TableHit) -> bool {
+    a.end < b.start || a.start > b.end
+}
+
+/// The dot-leader and dense tables read from `rows`; `texts`: the rows were
+/// read with the page's text columns.
+fn rebuilt_tables(
+    lines: &[Vec<Span>],
+    rows: &[Option<LeaderRow>],
+    hits: &[TableHit],
+    rules: &[(f64, f64, f64)],
+    texts: bool,
+) -> Vec<TableHit> {
     let kinds: Vec<Option<RowKind>> = rows.iter().map(|r| r.as_ref().and_then(row_kind)).collect();
     let dense_rows = rows.iter().zip(&kinds).filter(|(r, k)| is_dense(r.as_ref(), **k)).count();
     if !kinds.contains(&Some(RowKind::Leader)) && dense_rows < MIN_DENSE_ROWS {
-        return hits;
+        return Vec::new();
     }
-    let disjoint = |a: &TableHit, b: &TableHit| a.end < b.start || a.start > b.end;
     // Header lines are looked up above each body; one reaching into the table
     // rebuilt just above it would claim that table's rows twice.
     let mut tables: Vec<TableHit> = Vec::new();
     for run in candidate_runs(lines, &kinds) {
-        let (rebuilt, dense) = run_tables(lines, &rows, &kinds, &run, rules);
-        if dense && (!covers_hits(&rebuilt, &hits, &kinds) || joins_side_by_side(&rebuilt, &hits)) {
+        let (rebuilt, dense) = run_tables(lines, rows, &kinds, &run, rules, texts);
+        if dense && (!covers_hits(&rebuilt, hits, &kinds) || joins_side_by_side(&rebuilt, hits)) {
             continue;
         }
         for t in rebuilt {
@@ -404,13 +461,21 @@ pub fn apply_leader_table_model_with_rules(lines: &[Vec<Span>], hits: Vec<TableH
             }
         }
     }
-    if tables.is_empty() {
-        return hits;
-    }
-    let mut out: Vec<TableHit> = hits.into_iter().filter(|h| tables.iter().all(|t| disjoint(h, t))).collect();
-    out.extend(tables);
-    out.sort_by_key(|h| h.start);
-    out
+    tables
+}
+
+/// Number of leading columns of `cols` that hold codes in `rows`.
+fn leading_codes(rows: &[Option<LeaderRow>], run: &[usize], cols: &[ValueColumn]) -> usize {
+    let values = || run.iter().filter_map(|&i| rows[i].as_ref()).flat_map(|r| r.values.iter());
+    cols.iter().take_while(|c| values().any(|v| is_code(&v.text) && v.x0 < c.x1 && v.x1 > c.x0)).count()
+}
+
+/// Left edge of the values of `row`: that of the first column, or of the first
+/// one after the `codes` leading code columns when the row leaves those empty
+/// (a long label may run on over them).
+fn values_left(row: &LeaderRow, cols: &[ValueColumn], codes: usize) -> Option<f64> {
+    let past_codes = |c: &&ValueColumn| codes > 0 && row.values.first().is_some_and(|v| v.x0 > cols[codes - 1].x1 && v.x1 > c.x0);
+    cols.get(codes).filter(past_codes).or(cols.first()).map(|c| c.x0)
 }
 
 #[cfg(test)]

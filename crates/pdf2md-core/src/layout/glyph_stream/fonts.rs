@@ -313,14 +313,22 @@ pub(super) fn push_tj_span(
     let piece_advance = |piece: &[u8]| {
         width.width(piece).unwrap_or(NO_METRICS_ADVANCE) + spacing_text_units(codec, piece, tc, tw) / tfs * 1000.0
     };
-    if let Some(pieces) = wide_word_spaced_pieces(codec, bytes, tw, hz, tfs * width.em_scale())
+    if let Some((pieces, on_ink)) = wide_word_spaced_pieces(codec, bytes, tw, hz, tfs * width.em_scale())
         .filter(|_| !is_vertical)
-        .filter(|p| starts_on_earlier_ink(spans, at(em_offset), at(em_offset + piece_advance(&bytes[..p[0]])).0))
+        .and_then(|p| {
+            let on_ink = starts_on_earlier_ink(spans, at(em_offset), at(em_offset + piece_advance(&bytes[..p[0]])).0);
+            let (start, end) = (at(0.0), at(1000.0));
+            let level = end.0 > start.0 && (end.1 - start.1).abs() <= LEVEL_SLOPE * (end.0 - start.0);
+            let em = tfs * width.em_scale();
+            let on_ink = on_ink && is_column_spacing(tw, hz, em);
+            pieces_to_place(codec, bytes, p, on_ink, level, tw * hz / em).map(|p| (p, on_ink))
+        })
     {
         let (mut offset, mut rest, mut dir) = (em_offset, bytes, None);
         for len in pieces {
             let (piece, tail) = rest.split_at(len);
-            let d = push_span(codec, width, piece, offset, tm, ctm, tfs, hz, tc, tw, style, spans);
+            let push = if on_ink { push_span } else { push_whole_span };
+            let d = push(codec, width, piece, offset, tm, ctm, tfs, hz, tc, tw, style, spans);
             offset += piece_advance(piece);
             dir = dir.or(d);
             rest = tail;
@@ -341,6 +349,28 @@ pub(super) fn push_tj_span(
         );
         return a.or(b);
     }
+    push_whole_span(codec, width, bytes, em_offset, tm, ctm, tfs, hz, tc, tw, style, spans)
+}
+
+/// The run as one span at its place, whatever its spacing.
+fn push_whole_span(
+    codec: &Codec,
+    width: &Widths,
+    bytes: &[u8],
+    em_offset: f64,
+    tm: &Mtx,
+    ctm: &Mtx,
+    tfs: f64,
+    hz: f64,
+    tc: f64,
+    tw: f64,
+    style: (bool, bool),
+    spans: &mut Vec<Span>,
+) -> Option<i8> {
+    let hscale = tm.h_scale() * ctm.h_scale();
+    let eff_a = ctm.a * tm.a + ctm.c * tm.b;
+    let eff_b = ctm.b * tm.a + ctm.d * tm.b;
+    let is_vertical = eff_b.abs() > 0.7 * hscale && eff_a.abs() < 0.3 * hscale;
     let mut text = String::new();
     // Raw decode: keep private-use code points so the span geometry and table
     // detection below see exactly the pre-mapping bytes. `normalize_decoded_text`

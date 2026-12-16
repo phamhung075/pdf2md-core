@@ -64,9 +64,65 @@ impl CMapCodec {
     }
 }
 
+/// Most codes one `bfrange` with a several-unit target may expand to. The spec
+/// lets only the last byte of a target count up, so a longer range is broken.
+const MAX_LONG_TARGET_CODES: u32 = 256;
+/// Steps one CMap may spend on expanding such ranges (ranges compared plus
+/// codes mapped). Real fonts need a few thousand; a hostile file would
+/// otherwise cost the square of its size.
+const LONG_TARGET_BUDGET: usize = 100_000_000;
+
+/// The target's UTF-16 units when it has more than one (`<00660069>` = "fi"),
+/// leading NULL padding (`<00000041>`) not counted.
+fn several_units(hex: &[u8]) -> Option<Vec<u16>> {
+    let units = hex_to_units(hex)?;
+    let start = units.iter().position(|&u| u != 0)?;
+    (units.len() - start > 1).then(|| units[start..].to_vec())
+}
+
+impl CMapCodec {
+    /// Record a `bfrange` whose target is several UTF-16 units: the last unit
+    /// counts up with the code, the units before it stay. Codes that an
+    /// earlier entry already maps keep that mapping. `false`, with nothing
+    /// recorded or looked at, once `budget` is used up.
+    pub(super) fn push_long_range(&mut self, len: u8, lo: u32, hi: u32, units: &[u16], budget: &mut usize) -> bool {
+        let Some((&last, head)) = units.split_last() else {
+            return false;
+        };
+        // The search for earlier ranges is paid for before it is made.
+        let Some(left) = budget.checked_sub(self.ranges.len() + 1) else {
+            *budget = 0;
+            return false;
+        };
+        let top = hi.min(lo.saturating_add(MAX_LONG_TARGET_CODES - 1));
+        let earlier: Vec<(u32, u32)> =
+            self.ranges.iter().filter(|(l, a, b, _)| *l == len && *a <= top && *b >= lo).map(|&(_, a, b, _)| (a, b)).collect();
+        let codes = top.saturating_sub(lo) as usize + 1;
+        let Some(left) = left.checked_sub(codes * (1 + earlier.len())) else {
+            *budget = 0;
+            return false;
+        };
+        *budget = left;
+        for step in 0..MAX_LONG_TARGET_CODES {
+            let (Some(code), Some(unit)) = (lo.checked_add(step), last.checked_add(step as u16)) else {
+                return true;
+            };
+            if code > hi {
+                return true;
+            }
+            if earlier.iter().any(|(a, b)| (*a..=*b).contains(&code)) {
+                continue;
+            }
+            self.exact.entry((len, code)).or_insert_with(|| [head, &[unit]].concat());
+        }
+        true
+    }
+}
+
 pub(crate) fn parse_cmap(data: &[u8]) -> Option<CMapCodec> {
     let toks = cmap_tokens(data);
     let mut cm = CMapCodec::default();
+    let mut long_budget = LONG_TARGET_BUDGET;
     let mut i = 0usize;
     while i < toks.len() {
         let word = match &toks[i] {
@@ -127,7 +183,10 @@ pub(crate) fn parse_cmap(data: &[u8]) -> Option<CMapCodec> {
                     match &toks[i] {
                         Tok::Hex(dst) => {
                             // Single incrementing destination.
-                            if let Some(d0) = hex_to_u32(dst) {
+                            let long = several_units(dst).is_some_and(|u| cm.push_long_range(byte_len, lo, hi, &u, &mut long_budget));
+                            if long {
+                                // Recorded unit by unit.
+                            } else if let Some(d0) = hex_to_u32(dst) {
                                 cm.ranges.push((byte_len, lo, hi, d0));
                             }
                             i += 1;

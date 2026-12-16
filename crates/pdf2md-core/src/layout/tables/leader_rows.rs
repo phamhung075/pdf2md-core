@@ -17,6 +17,7 @@
 //! the union of overlapping value intervals is exactly one column. A `-`
 //! placeholder lies inside its column's extent and lands in place.
 
+use super::leader_dates::{is_text_cell, join_date_cells, TextColumn};
 use super::rulers::{line_words, WordTok};
 use crate::layout::glyph_stream::Span;
 
@@ -311,6 +312,12 @@ fn is_raised(line: &[Span], w: &WordTok) -> bool {
 /// the values are the line's trailing run of value tokens. `None` for an
 /// empty line or a leader followed by anything but values.
 pub(super) fn parse_leader_row(line: &[Span]) -> Option<LeaderRow> {
+    parse_leader_row_in(line, &[])
+}
+
+/// [`parse_leader_row`] in a table with text columns `texts`: short
+/// text standing in one of them is a cell like a value.
+pub(super) fn parse_leader_row_in(line: &[Span], texts: &[TextColumn]) -> Option<LeaderRow> {
     let words = join_currency_signs(line_words(line));
     if words.is_empty() {
         return None;
@@ -345,13 +352,13 @@ pub(super) fn parse_leader_row(line: &[Span]) -> Option<LeaderRow> {
             let before = values.len();
             values.retain(|v| !is_fill(&v.text));
             fills = before - values.len();
-            (label, values, true)
+            (label, join_date_cells(values, texts), true)
         }
         None => {
-            let split = words.iter().rposition(|w| !is_value_text(&w.text) && !is_fill(&w.text)).map_or(0, |i| i + 1);
+            let split = words.iter().rposition(|w| !is_value_text(&w.text) && !is_fill(&w.text) && !is_text_cell(w, texts)).map_or(0, |i| i + 1);
             let values: Vec<WordTok> = words[split..].iter().filter(|w| !is_fill(&w.text)).cloned().collect();
             fills = words.len() - split - values.len();
-            (words[..split].to_vec(), values, false)
+            (words[..split].to_vec(), join_date_cells(values, texts), false)
         }
     };
     // A second dotted run among the values, bare or after a number, starts the
@@ -360,7 +367,9 @@ pub(super) fn parse_leader_row(line: &[Span]) -> Option<LeaderRow> {
     // Without a leader the values are a trailing run of value tokens, so a
     // symbol is only ever read here after a leader.
     let symbol = |v: &WordTok| single_leader && STAT_SYMBOLS.contains(&v.text.trim());
-    if !values.iter().all(|v| is_value_text(&v.text) || symbol(v)) {
+    // (Without a leader, a dotted run before the figures is this row's own.)
+    let text = |v: &WordTok| (single_leader || !leader) && is_text_cell(v, texts);
+    if !values.iter().all(|v| is_value_text(&v.text) || symbol(v) || text(v)) {
         return None;
     }
     label_words.retain(|w| !w.text.trim().is_empty());

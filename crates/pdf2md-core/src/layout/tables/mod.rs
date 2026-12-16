@@ -16,6 +16,8 @@ pub mod header_grid;
 mod header_grid_body;
 mod header_rows;
 pub mod key_value;
+mod leader_code_column;
+mod leader_dates;
 mod leader_header;
 mod leader_rows;
 mod leader_split_rows;
@@ -163,10 +165,8 @@ pub(crate) fn render_with_tables_using(
             // Neighboring content that begins on or just below the table's first
             // line continues the prose above the table (a side-by-side column),
             // so it must keep the original order: paragraph first, table after.
-            // A *substantial* block that starts several rows down is a separate
-            // sidebar to the right; the table is emitted first, at its frame's
-            // position. A couple of side amounts beside individual rows is not a
-            // sidebar and keeps the original order.
+            // A couple of side amounts beside individual rows is no sidebar and
+            // keeps that order too.
             let first_side = side_content.iter().position(|l| !l.is_empty());
             let side_lines = side_content.iter().filter(|l| !l.is_empty()).count();
             let side_below = match first_side {
