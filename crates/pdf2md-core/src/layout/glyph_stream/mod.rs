@@ -254,4 +254,6 @@ mod type3_metrics_tests;
 #[cfg(test)]
 mod upright_tests;
 #[cfg(test)]
+mod raised_mark_tests;
+#[cfg(test)]
 mod fills_tests;

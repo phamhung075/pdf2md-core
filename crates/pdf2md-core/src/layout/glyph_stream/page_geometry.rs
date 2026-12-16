@@ -144,6 +144,28 @@ fn drop_padding_on_ink(line: &mut Vec<Span>) {
     *line = kept;
 }
 
+/// A mark raised over its line is smaller than this share of the line's size.
+const RAISED_MARK_SIZE: f64 = 0.8;
+
+/// Longest raised mark, in characters (`16, 17, 18`).
+const RAISED_MARK_CHARS: usize = 10;
+/// How far a mark is raised, in em of its line.
+const RAISED_BY_EM: std::ops::RangeInclusive<f64> = 0.15..=0.5;
+
+/// Baseline and size of a run: those of its first span, or of the text after it
+/// when the run opens with a raised mark (`⋆ of the flow`, `24 This`).
+pub(super) fn baseline_of(run: &[Span]) -> (f64, f64) {
+    let first = &run[0];
+    let own = (first.y, first.size.max(0.1));
+    let Some(at) = run.iter().position(|s| first.size < RAISED_MARK_SIZE * s.size && !s.text.trim().is_empty()) else {
+        return own;
+    };
+    let text = &run[at];
+    let chars: usize = run[..at].iter().map(|s| s.text.trim().chars().count()).sum();
+    let raised = RAISED_BY_EM.contains(&((first.y - text.y) / text.size));
+    if raised && chars <= RAISED_MARK_CHARS { (text.y, text.size) } else { own }
+}
+
 /// Group consecutive spans into runs by device baseline y, preserving
 /// stream order, then merge adjacent same-visual-line runs and sort lines
 /// top-to-bottom. This is the line model used both for the plain text renderer
@@ -165,22 +187,20 @@ pub fn build_lines(spans: &[Span]) -> Vec<Vec<Span>> {
     }
 
     // Sort all runs top-to-bottom by device baseline y.
-    runs.sort_by(|a, b| {
-        b[0].y
-            .partial_cmp(&a[0].y)
-            .unwrap_or(std::cmp::Ordering::Equal)
-    });
+    let mut runs: Vec<((f64, f64), Vec<Span>)> = runs.into_iter().map(|run| (baseline_of(&run), run)).collect();
+    runs.sort_by(|a, b| b.0 .0.partial_cmp(&a.0 .0).unwrap_or(std::cmp::Ordering::Equal));
 
     // Merge runs that sit on the same visual baseline y (after sorting by y,
     // runs from different columns on the same row are now adjacent).
     let mut lines: Vec<Vec<Span>> = Vec::new();
-    for run in runs {
-        let eps = 0.5 * run[0].size.max(0.1);
+    let mut line_y = f64::INFINITY;
+    for ((y, size), run) in runs {
         match lines.last_mut() {
-            Some(last) if (run[0].y - last[0].y).abs() <= eps => {
-                last.extend(run);
+            Some(last) if (y - line_y).abs() <= 0.5 * size => last.extend(run),
+            _ => {
+                lines.push(run);
+                line_y = y;
             }
-            _ => lines.push(run),
         }
     }
 
