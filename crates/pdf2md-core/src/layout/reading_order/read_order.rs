@@ -10,7 +10,7 @@ use super::*;
 /// pages produce one stream (top-down); two-column pages produce full-width
 /// header rows, left column, right column, footer rows.
 pub fn page_read_order(lines: &[Vec<Span>]) -> Vec<Vec<Vec<Span>>> {
-    if let Some(pc) = page_two_columns(lines).filter(columns_are_viable_prose) {
+    if let Some(pc) = page_two_columns(lines).filter(|pc| columns_are_viable_prose(pc) && !are_label_pairs(&pc.left, &pc.right)) {
         let mut streams = Vec::new();
         if !pc.top_full.is_empty() {
             streams.push(pc.top_full);

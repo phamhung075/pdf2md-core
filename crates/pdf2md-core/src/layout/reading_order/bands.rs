@@ -270,6 +270,7 @@ pub(super) fn detect_column_bands_opts(lines: &[Vec<Span>], allow_stacks: bool) 
         // it left woven. The table scanner (`allow_stacks == false`) bands the
         // page's own geometry and must not have its rows resequenced here.
         out = repair_column_bands(out);
+        out = out.into_iter().map(keep_label_pairs).collect();
     }
     out
 }
