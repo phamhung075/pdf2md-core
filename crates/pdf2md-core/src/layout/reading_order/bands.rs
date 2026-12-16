@@ -271,6 +271,8 @@ pub(super) fn detect_column_bands_opts(lines: &[Vec<Span>], allow_stacks: bool) 
         // page's own geometry and must not have its rows resequenced here.
         out = repair_column_bands(out);
         out = out.into_iter().map(keep_label_pairs).collect();
+    } else {
+        out = out.into_iter().map(keep_figure_rows).collect();
     }
     out
 }

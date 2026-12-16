@@ -181,3 +181,84 @@ fn two_lists_of_one_kind_stay_columns() {
     assert!(!beside(&["1. Ida Moss", "2. Bo Lind", "3. Ana Reed"], &["4. Max Holloway", "5. Eva Stone", "6. Tim Frost"]));
     assert!(!beside(&["K-3249", "C-0314", "A-3952"], &["C-1323", "A-7475", "C-9868"]));
 }
+
+/// Rows of `labels` at 50, each with its figures set flush right every 50 pt.
+fn figure_rows(rows: &[(&str, &[&str])]) -> (Vec<Vec<Span>>, Vec<Vec<Span>>) {
+    let y = |i: usize| 700.0 - 12.0 * i as f64;
+    let left = rows.iter().enumerate().map(|(i, (l, _))| vec![span(l, 50.0, y(i))]).collect();
+    let figures = |i: usize, f: &[&str]| f.iter().enumerate().map(|(k, t)| flush(t, 400.0 + 50.0 * k as f64, y(i))).collect::<Vec<_>>();
+    let right = rows.iter().enumerate().filter(|(_, (_, f))| !f.is_empty()).map(|(i, (_, f))| figures(i, f)).collect();
+    (left, right)
+}
+
+const YEARS: [(&str, &[&str]); 8] = [
+    ("Salient figures of the island", &["2029", "2030", "2031"]),
+    ("Production:", &[]),
+    ("Mine, recoverable", &["1,260", "1,200", "1,230"]),
+    ("Recovered from old scrap bought by the mills of the north", &["166", "161", "(157)"]),
+    ("Net import share as a percentage of the use", &["37", "\u{2014}", "45%"]),
+    ("Price:", &[]),
+    ("Grade A, cash, as paid in the harbour town", &["$ 272.4", "$ 279.8", "$ 422.5"]),
+    ("Grade B, cash", &["12.4", "9.8", "22.5"]),
+];
+
+#[test]
+fn rows_of_figures_stay_beside_their_labels() {
+    let (left, right) = figure_rows(&YEARS);
+    assert!(are_label_pairs(&left, &right));
+}
+
+#[test]
+fn rows_of_figures_beside_prose_on_other_baselines_stay_apart() {
+    let (_, right) = figure_rows(&YEARS);
+    let prose = (0..9).map(|i| vec![span("the river rose over its banks again in the", 50.0, 706.0 - 13.5 * i as f64)]).collect::<Vec<_>>();
+    assert!(!are_label_pairs(&prose, &right));
+}
+
+#[test]
+fn rows_with_words_among_the_figures_are_a_table_of_their_own() {
+    let rows: [(&str, &[&str]); 4] =
+        [("the river rose over its banks in", &["North", "12", "14"]), ("the year of the great storm and", &["South", "9", "4"]),
+         ("took the mill with it down to the", &["East", "3", "11"]), ("harbour, where it was found by a", &["West", "8", "6"])];
+    let (left, right) = figure_rows(&rows);
+    assert!(!are_label_pairs(&left, &right));
+}
+
+#[test]
+fn line_numbers_in_pairs_are_no_figures_of_the_prose() {
+    let text = ["the river rose over its banks in", "the year of the great storm and", "took the mill with it"];
+    let rows: Vec<(&str, &[&str])> = (0..10).map(|i| (text[i % 3], if i % 3 == 0 { &["1", "2"][..] } else { &[] })).collect();
+    let (left, right) = figure_rows(&rows);
+    assert!(!are_label_pairs(&left, &right));
+}
+
+#[test]
+fn the_table_scanner_sees_labels_and_figures_as_one() {
+    let (left, right) = figure_rows(&YEARS);
+    let band = keep_figure_rows(ColumnBand::Columns { left, right });
+    assert!(matches!(&band, ColumnBand::Full(rows) if rows.len() == 8 && rows[2].len() == 4));
+}
+
+#[test]
+fn long_lines_of_prose_are_no_labels_of_a_number_grid() {
+    let line = "the river rose over its banks again in the spring of that year";
+    let rows: Vec<(&str, &[&str])> = (0..6).map(|_| (line, &["12", "7", "31"][..])).collect();
+    let (left, right) = figure_rows(&rows);
+    assert!(!are_label_pairs(&left, &right));
+}
+
+#[test]
+fn the_bands_of_the_table_scanner_hold_labels_and_figures() {
+    // A label that runs on over a second line, drawn letter by letter, makes its
+    // side look like prose.
+    let mut rows = YEARS.to_vec();
+    rows.insert(4, ("and the south, yearend", &[]));
+    rows.extend([("Employment, mine and plant", &["12,000", "11,000", "11,400"][..]), ("Stocks held by the mills", &["110", "118", "117"])]);
+    let (left, right) = figure_rows(&rows);
+    let letters = |row: &Vec<Span>| -> Vec<Span> {
+        row[0].text.chars().enumerate().map(|(k, c)| span(&c.to_string(), 50.0 + 0.5 * SIZE * k as f64, row[0].y)).collect()
+    };
+    let left = left.iter().map(letters).collect();
+    let bands = detect_column_bands_for_tables(&rejoin_rows(left, right));
+    assert!(matches!(bands.as_slice(), [ColumnBand::Full(all)] if all.len() == rows.len()), "{} bands", bands.len());
+}
